@@ -1,0 +1,25 @@
+[project]
+name = "yhwach"
+version = "0.1.0"
+description = "Sandboxed self-correcting CLI coding agent, task-aware OpenRouter router, and MCP tool server."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.9.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/yhwach"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
