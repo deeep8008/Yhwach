@@ -5,6 +5,7 @@ description = "Sandboxed self-correcting CLI coding agent, task-aware OpenRouter
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "psutil>=7.2.2",
     "pydantic>=2.9.0",
 ]
 
