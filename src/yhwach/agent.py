@@ -1,0 +1,210 @@
+"""Autonomous self-correcting coding agent loop with cycle detection."""
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any, Callable
+
+from yhwach.context.compactor import compact_messages
+from yhwach.router.client import OpenRouterClient
+from yhwach.router.router import TaskType
+from yhwach.sandbox.base import ExecutionBackend
+from yhwach.state import AgentConfig, AgentRunResult, StepEvent
+from yhwach.tools.base import ToolResult
+from yhwach.tools.registry import dispatch_tool, get_openai_tool_schemas
+
+SYSTEM_PROMPT = """You are yhwach, an autonomous, surgical software engineering agent.
+Your job is to diagnose and fix bugs in the target repository safely and efficiently.
+
+Workflow:
+1. Use `search_code` to locate relevant files and symbols.
+2. Use `read_file` to inspect exact code and tests before editing.
+3. Use `apply_patch` with exact Search/Replace blocks:
+   <<<<<<< SEARCH
+   old code lines
+   =======
+   new code lines
+   >>>>>>> REPLACE
+4. Use `run_command` (e.g. `pytest`) to verify your fix passes all tests.
+5. Never stop until tests pass, or explain clearly if blocked. Keep edits minimal."""
+
+
+def _tool_signature(name: str, arguments: dict[str, Any]) -> str:
+    """Create a deterministic hash of a tool call to detect stuck repeat loops."""
+    canonical = json.dumps({"name": name, "args": arguments}, sort_keys=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+def _format_tool_payload(result: ToolResult) -> str:
+    """Serialize ToolResult cleanly for the OpenAI `role: tool` message."""
+    if result.success:
+        return result.output
+    parts = [f"ERROR: {result.error or 'Tool failed.'}"]
+    if result.output:
+        parts.append(result.output)
+    return "\n".join(parts)
+
+
+class CodingAgent:
+    """Orchestrates tool execution, task-aware routing, compaction, and loop detection."""
+
+    def __init__(
+        self,
+        client: OpenRouterClient,
+        config: AgentConfig | None = None,
+        backend: ExecutionBackend | None = None,
+    ) -> None:
+        self.client = client
+        self.config = config or AgentConfig()
+        self.backend = backend
+
+    def _choose_task_type(self, turn: int, previous_tools: list[str]) -> TaskType:
+        """Route initial/search turns to :free tier and escalate reasoning/patch turns."""
+        if turn == 1:
+            return TaskType.EXPLORE
+        if previous_tools and all(t == "search_code" for t in previous_tools):
+            return TaskType.EXPLORE
+        return TaskType.PATCH
+
+    def run(
+        self,
+        repo_root: Path,
+        task: str,
+        on_step: Callable[[StepEvent], None] | None = None,
+    ) -> AgentRunResult:
+        """Run the autonomous loop inside `repo_root` until resolved or cutoff reached."""
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": task},
+        ]
+        tool_schemas = get_openai_tool_schemas()
+        steps: list[StepEvent] = []
+        previous_tools: list[str] = []
+        last_turn_signatures: list[str] = []
+
+        for turn in range(1, self.config.max_turns + 1):
+            if self.client.cost_tracker.total_cost_usd >= self.config.max_cost_usd:
+                return AgentRunResult(
+                    resolved=False,
+                    summary="Stopped: session cost budget exceeded.",
+                    stop_reason="budget_exceeded",
+                    turns_used=turn - 1,
+                    total_cost_usd=self.client.cost_tracker.total_cost_usd,
+                    steps=steps,
+                )
+
+            compacted_messages = compact_messages(
+                messages,
+                token_threshold=self.config.token_compact_threshold,
+                keep_recent_turns=self.config.keep_recent_turns,
+            )
+            task_type = self._choose_task_type(turn, previous_tools)
+
+            response = self.client.chat(
+                messages=compacted_messages,
+                task_type=task_type,
+                tools=tool_schemas,
+                free_only=self.config.free_only,
+            )
+
+            # Final answer (no tool calls requested) -> agent finished!
+            if not response.tool_calls:
+                final_text = response.content or "Task completed."
+                event = StepEvent(
+                    turn=turn,
+                    task_type=task_type,
+                    model_used=response.model_used,
+                    tool_calls=[],
+                    cost_usd=response.cost_usd,
+                    message=final_text,
+                )
+                steps.append(event)
+                if on_step:
+                    on_step(event)
+
+                return AgentRunResult(
+                    resolved=True,
+                    summary=final_text,
+                    stop_reason="completed",
+                    turns_used=turn,
+                    total_cost_usd=self.client.cost_tracker.total_cost_usd,
+                    steps=steps,
+                )
+
+            # Append assistant message preserving every tool_call_id.
+            assistant_tool_calls = [
+                {
+                    "id": tc.id,
+                    "type": "function",
+                    "function": {
+                        "name": tc.name,
+                        "arguments": json.dumps(tc.arguments),
+                    },
+                }
+                for tc in response.tool_calls
+            ]
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": response.content,
+                    "tool_calls": assistant_tool_calls,
+                }
+            )
+
+            current_signatures: list[str] = []
+            current_tool_names: list[str] = []
+
+            for tc in response.tool_calls:
+                current_tool_names.append(tc.name)
+                current_signatures.append(_tool_signature(tc.name, tc.arguments))
+
+                result = dispatch_tool(
+                    repo_root=repo_root,
+                    name=tc.name,
+                    raw_args=tc.arguments,
+                    backend=self.backend,
+                    command_timeout=self.config.command_timeout,
+                )
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc.id,
+                        "content": _format_tool_payload(result),
+                    }
+                )
+
+            event = StepEvent(
+                turn=turn,
+                task_type=task_type,
+                model_used=response.model_used,
+                tool_calls=current_tool_names,
+                cost_usd=response.cost_usd,
+                message=response.content,
+            )
+            steps.append(event)
+            if on_step:
+                on_step(event)
+
+            # Cycle detection: if identical tool call(s) repeat consecutively, intervene.
+            if last_turn_signatures and current_signatures == last_turn_signatures:
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "Repeated identical action detected. Step back, re-read the exact "
+                            "code and error output, and try a different approach."
+                        ),
+                    }
+                )
+
+            last_turn_signatures = current_signatures
+            previous_tools = current_tool_names
+
+        return AgentRunResult(
+            resolved=False,
+            summary=f"Stopped after reaching max_turns ({self.config.max_turns}).",
+            stop_reason="max_turns",
+            turns_used=self.config.max_turns,
+            total_cost_usd=self.client.cost_tracker.total_cost_usd,
+            steps=steps,
+        )
