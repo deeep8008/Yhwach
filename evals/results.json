@@ -1,0 +1,130 @@
+{
+  "total_fixtures": 15,
+  "passed_count": 15,
+  "pass_rate_pct": 100.0,
+  "avg_turns": 4.53,
+  "avg_cost_usd": 0.004426,
+  "total_cost_usd": 0.066383,
+  "results": [
+    {
+      "fixture_id": "bug_01_rate_limiter_burst",
+      "passed": true,
+      "turns_used": 5,
+      "cost_usd": 0.014271840000000001,
+      "duration_sec": 134.09,
+      "stop_reason": "completed"
+    },
+    {
+      "fixture_id": "bug_02_lru_cache_eviction",
+      "passed": true,
+      "turns_used": 4,
+      "cost_usd": 0.00224173,
+      "duration_sec": 26.0,
+      "stop_reason": "completed"
+    },
+    {
+      "fixture_id": "bug_03_pagination_off_by_one",
+      "passed": true,
+      "turns_used": 4,
+      "cost_usd": 0.00373334,
+      "duration_sec": 28.81,
+      "stop_reason": "completed"
+    },
+    {
+      "fixture_id": "bug_04_csv_quoted_commas",
+      "passed": true,
+      "turns_used": 4,
+      "cost_usd": 0.0016378500000000002,
+      "duration_sec": 17.53,
+      "stop_reason": "completed"
+    },
+    {
+      "fixture_id": "bug_05_jwt_expiry_utc",
+      "passed": true,
+      "turns_used": 6,
+      "cost_usd": 0.004896,
+      "duration_sec": 37.38,
+      "stop_reason": "completed"
+    },
+    {
+      "fixture_id": "bug_06_deep_merge_mutation",
+      "passed": true,
+      "turns_used": 4,
+      "cost_usd": 0.0028585600000000004,
+      "duration_sec": 24.28,
+      "stop_reason": "completed"
+    },
+    {
+      "fixture_id": "bug_07_retry_backoff_cap",
+      "passed": true,
+      "turns_used": 5,
+      "cost_usd": 0.0027627400000000005,
+      "duration_sec": 24.05,
+      "stop_reason": "completed"
+    },
+    {
+      "fixture_id": "bug_08_url_query_builder",
+      "passed": true,
+      "turns_used": 4,
+      "cost_usd": 0.00292747,
+      "duration_sec": 27.31,
+      "stop_reason": "completed"
+    },
+    {
+      "fixture_id": "bug_09_semver_comparison",
+      "passed": true,
+      "turns_used": 5,
+      "cost_usd": 0.0037015200000000007,
+      "duration_sec": 38.41,
+      "stop_reason": "completed"
+    },
+    {
+      "fixture_id": "bug_10_dedup_preserve_order",
+      "passed": true,
+      "turns_used": 5,
+      "cost_usd": 0.014344210000000001,
+      "duration_sec": 166.42,
+      "stop_reason": "completed"
+    },
+    {
+      "fixture_id": "bug_11_interval_merge",
+      "passed": true,
+      "turns_used": 4,
+      "cost_usd": 0.0021589900000000004,
+      "duration_sec": 21.14,
+      "stop_reason": "completed"
+    },
+    {
+      "fixture_id": "bug_12_nested_json_flatten",
+      "passed": true,
+      "turns_used": 4,
+      "cost_usd": 0.0025132699999999997,
+      "duration_sec": 23.16,
+      "stop_reason": "completed"
+    },
+    {
+      "fixture_id": "bug_13_circuit_breaker_state",
+      "passed": true,
+      "turns_used": 5,
+      "cost_usd": 0.0027749000000000003,
+      "duration_sec": 18.52,
+      "stop_reason": "completed"
+    },
+    {
+      "fixture_id": "bug_14_topo_sort_cycle",
+      "passed": true,
+      "turns_used": 4,
+      "cost_usd": 0.00221938,
+      "duration_sec": 32.84,
+      "stop_reason": "completed"
+    },
+    {
+      "fixture_id": "bug_15_sliding_window_avg",
+      "passed": true,
+      "turns_used": 5,
+      "cost_usd": 0.00334072,
+      "duration_sec": 34.88,
+      "stop_reason": "completed"
+    }
+  ]
+}

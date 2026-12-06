@@ -80,6 +80,21 @@ uv run yhwach mcp --repo /path/to/repo
 
 ---
 
+## Benchmark Results (15 Backend & Systems Bug Fixtures)
+
+Measured live via `uv run python -m evals.harness --local --out evals/results.json` (with untouched `tests/` restored before final grading):
+
+| Metric | Observed Result |
+| :--- | :--- |
+| **Bugs Resolved** | **15 / 15 (100.0%)** |
+| **Average Turns per Fix** | **4.53 turns** |
+| **Average Cost per Fix** | **$0.00443** |
+| **Total Benchmark Spend (15 bugs)** | **$0.06638** |
+
+Full per-fixture telemetry is recorded in [`evals/results.json`](evals/results.json).
+
+---
+
 ## Running Tests & Benchmarks
 
 ```bash
