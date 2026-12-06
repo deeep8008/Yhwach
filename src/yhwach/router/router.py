@@ -11,15 +11,15 @@ class TaskType(str, Enum):
 
 
 DEFAULT_EXPLORE_CHAIN: list[str] = [
-    "qwen/qwen-2.5-coder-32b-instruct:free",
-    "meta-llama/llama-3.3-70b-instruct:free",
+    "google/gemma-4-31b-it:free",
+    "nvidia/nemotron-3.5-lightning:free",
     "deepseek/deepseek-chat",
 ]
 
 DEFAULT_PATCH_CHAIN: list[str] = [
     "deepseek/deepseek-chat",
     "openai/gpt-4o-mini",
-    "qwen/qwen-2.5-coder-32b-instruct:free",
+    "google/gemma-4-31b-it:free",
 ]
 
 

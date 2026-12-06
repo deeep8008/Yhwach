@@ -1,0 +1,109 @@
+"""Unit tests for Milestone 5 Typer CLI and FastMCP server."""
+
+import asyncio
+from pathlib import Path
+from unittest.mock import MagicMock
+
+from typer.testing import CliRunner
+
+from yhwach.interfaces.cli import app
+from yhwach.interfaces.mcp_server import create_mcp_server
+from yhwach.router.client import LLMResponse, ToolCallRequest
+from yhwach.router.pricing import CostTracker
+from yhwach.sandbox.local_backend import LocalRestrictedBackend
+
+runner = CliRunner()
+
+
+class TestTyperCLI:
+    def test_check_command_reports_diagnostics(self, monkeypatch) -> None:
+        monkeypatch.setattr("yhwach.interfaces.cli.is_docker_available", lambda: False)
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+        result = runner.invoke(app, ["check"])
+        assert result.exit_code == 0
+        assert "LocalRestrictedBackend" in result.stdout
+        assert "fallback active" in result.stdout
+        assert "Explore Route" in result.stdout
+
+    def test_fix_fails_gracefully_when_api_key_missing(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        monkeypatch.setattr("yhwach.router.client.load_dotenv", lambda: None)
+
+        result = runner.invoke(app, ["fix", "fix bug", "--repo", str(tmp_path)])
+        assert result.exit_code == 1
+        assert "Configuration Error" in result.stdout
+        assert "OPENROUTER_API_KEY" in result.stdout
+
+    def test_fix_fails_when_repo_does_not_exist(self, tmp_path: Path) -> None:
+        missing = tmp_path / "does_not_exist"
+        result = runner.invoke(app, ["fix", "fix bug", "--repo", str(missing)])
+        assert result.exit_code == 1
+        assert "does not exist" in result.stdout
+
+    def test_fix_runs_agent_end_to_end_with_mocked_client(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        (tmp_path / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
+        (tmp_path / "test_calc.py").write_text(
+            "from calc import add\n\ndef test_add():\n    assert add(2, 3) == 5\n",
+            encoding="utf-8",
+        )
+
+        mock_client = MagicMock()
+        mock_client.cost_tracker = CostTracker()
+        responses = [
+            LLMResponse(
+                model_used="qwen/qwen-2.5-coder-32b-instruct:free",
+                tool_calls=[
+                    ToolCallRequest(
+                        id="c1",
+                        name="apply_patch",
+                        arguments={
+                            "path": "calc.py",
+                            "patch": "<<<<<<< SEARCH\n    return a - b\n=======\n    return a + b\n>>>>>>> REPLACE",
+                        },
+                    )
+                ],
+            ),
+            LLMResponse(
+                model_used="deepseek/deepseek-chat",
+                cost_usd=0.001,
+                tool_calls=[ToolCallRequest(id="c2", name="run_command", arguments={"command": "pytest"})],
+            ),
+            LLMResponse(
+                model_used="deepseek/deepseek-chat",
+                cost_usd=0.001,
+                content="Fixed addition operator and pytest passed.",
+                tool_calls=[],
+            ),
+        ]
+
+        def fake_chat(*args, **kwargs):
+            resp = responses.pop(0)
+            mock_client.cost_tracker.total_cost_usd += resp.cost_usd
+            return resp
+
+        mock_client.chat.side_effect = fake_chat
+        monkeypatch.setattr("yhwach.interfaces.cli.OpenRouterClient", lambda: mock_client)
+
+        result = runner.invoke(app, ["fix", "fix add()", "--repo", str(tmp_path), "--local"])
+        assert result.exit_code == 0
+        assert "RESOLVED" in result.stdout
+        assert "return a + b" in (tmp_path / "calc.py").read_text(encoding="utf-8")
+
+
+class TestFastMCPServer:
+    def test_exposes_all_four_tools_and_enforces_repo_boundary(self, tmp_path: Path) -> None:
+        (tmp_path / "hello.py").write_text("x = 42\n", encoding="utf-8")
+        server = create_mcp_server(repo_root=tmp_path, backend=LocalRestrictedBackend())
+
+        tools = asyncio.run(server.list_tools())
+        tool_names = {t.name for t in tools}
+        assert tool_names == {"search_code", "read_file", "apply_patch", "run_command"}
+
+        read_res = asyncio.run(server.call_tool("read_file", {"path": "hello.py"}))
+        assert "x = 42" in str(read_res)
+
+        blocked_res = asyncio.run(server.call_tool("read_file", {"path": "../../outside.txt"}))
+        assert "Access denied" in str(blocked_res)
