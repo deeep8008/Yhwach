@@ -1,5 +1,7 @@
 """Unit tests for Milestone 3 rate limiter, pricing, router, and OpenRouterClient."""
 
+import os
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -7,7 +9,14 @@ import httpx2
 from openai import APIStatusError, RateLimitError
 import pytest
 
-from yhwach.router.client import OpenRouterClient, extract_tool_calls_from_text
+from yhwach.router.client import (
+    OpenRouterClient,
+    clear_saved_api_key,
+    extract_tool_calls_from_text,
+    load_api_keys,
+    mask_api_key,
+    save_api_key,
+)
 from yhwach.router.pricing import CostTracker, calculate_cost_usd
 from yhwach.router.rate_limiter import TokenBucketRateLimiter, compute_backoff_delay
 from yhwach.router.router import ModelRouter, TaskType, resolve_model_choice
@@ -249,3 +258,26 @@ class TestOpenRouterClient:
         assert res.model_used == "perplexity/sonar"
         assert res.content == "Dec 18, 2026"
         assert "tools" not in sdk.chat.completions.create.call_args_list[1].kwargs
+
+    def test_saves_loads_clears_and_updates_api_key(self, tmp_path: Path, monkeypatch) -> None:
+        env_file = tmp_path / ".yhwach" / ".env"
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        monkeypatch.setattr("yhwach.router.client.load_dotenv", lambda: None)
+        monkeypatch.setattr("yhwach.router.client.get_global_env_path", lambda: env_file)
+
+        saved = save_api_key("sk-or-v1-abcdef123456")
+        assert saved == env_file
+        assert mask_api_key("sk-or-v1-abcdef123456").endswith("3456")
+
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        load_api_keys()
+        assert os.environ.get("OPENROUTER_API_KEY") == "sk-or-v1-abcdef123456"
+
+        client = OpenRouterClient(sdk_client=MagicMock())
+        client._dead_models.add("broken:free")
+        client.update_api_key("sk-or-v1-newkey9999")
+        assert os.environ.get("OPENROUTER_API_KEY") == "sk-or-v1-newkey9999"
+        assert client._dead_models == set()
+
+        assert clear_saved_api_key() is True
+        assert clear_saved_api_key() is False

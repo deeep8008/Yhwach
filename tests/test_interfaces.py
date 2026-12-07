@@ -29,6 +29,7 @@ class TestTyperCLI:
     def test_fix_fails_gracefully_when_api_key_missing(self, tmp_path: Path, monkeypatch) -> None:
         monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
         monkeypatch.setattr("yhwach.router.client.load_dotenv", lambda: None)
+        monkeypatch.setattr("yhwach.router.client.get_global_env_path", lambda: tmp_path / "missing.env")
 
         result = runner.invoke(app, ["fix", "fix bug", "--repo", str(tmp_path)])
         assert result.exit_code == 1
@@ -184,6 +185,42 @@ class TestTyperCLI:
         # Raw markdown pipes/delimiters should be rendered as a table, not literal '|---|---|'.
         assert "|---|---|" not in result.stdout
         assert "perplexity/sonar" in result.stdout
+
+    def test_key_command_and_in_chat_key_switch(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        env_file = tmp_path / ".yhwach" / ".env"
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        monkeypatch.setattr("yhwach.router.client.get_global_env_path", lambda: env_file)
+        monkeypatch.setattr("yhwach.interfaces.cli.get_global_env_path", lambda: env_file)
+
+        res_set = runner.invoke(app, ["key", "sk-or-v1-firstkey1234"])
+        assert res_set.exit_code == 0
+        assert "Saved API key:" in res_set.stdout
+        assert "sk-or-v1-firstkey1234" not in res_set.stdout
+        assert "1234" in res_set.stdout
+        assert "OPENROUTER_API_KEY=sk-or-v1-firstkey1234" in env_file.read_text(encoding="utf-8")
+
+        res_show = runner.invoke(app, ["key", "--show"])
+        assert res_show.exit_code == 0
+        assert "1234" in res_show.stdout
+
+        mock_client = MagicMock()
+        mock_client.cost_tracker = CostTracker()
+        monkeypatch.setattr("yhwach.interfaces.cli.OpenRouterClient", lambda: mock_client)
+        res_chat = runner.invoke(
+            app,
+            ["chat", "--repo", str(tmp_path), "--local"],
+            input="/key sk-or-v1-secondkey9876\nexit\n",
+        )
+        assert res_chat.exit_code == 0
+        assert "9876" in res_chat.stdout
+        mock_client.update_api_key.assert_called_once_with("sk-or-v1-secondkey9876")
+
+        res_clear = runner.invoke(app, ["key", "--clear"])
+        assert res_clear.exit_code == 0
+        assert "Removed" in res_clear.stdout
+        assert not env_file.exists()
 
 
 class TestFastMCPServer:

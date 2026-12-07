@@ -2,12 +2,13 @@
 
 import json
 import os
+from pathlib import Path
 import re
 import time
 from typing import Any, Callable
 import uuid
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 from openai import (
     APIConnectionError,
     APIStatusError,
@@ -22,8 +23,88 @@ from yhwach.router.rate_limiter import TokenBucketRateLimiter, compute_backoff_d
 from yhwach.router.router import ModelRouter, TaskType
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+ENV_KEY_NAME = "OPENROUTER_API_KEY"
 
 JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
+
+
+def get_global_env_path() -> Path:
+    """Return the user-level config file where `yhwach` stores the OpenRouter key."""
+    return Path.home() / ".yhwach" / ".env"
+
+
+def mask_api_key(api_key: str) -> str:
+    """Return a non-sensitive preview of an API key for terminal display."""
+    cleaned = api_key.strip()
+    if len(cleaned) <= 8:
+        return "****"
+    return f"{cleaned[:10]}...{cleaned[-4:]}" if len(cleaned) > 16 else f"****{cleaned[-4:]}"
+
+
+def load_api_keys() -> None:
+    """Load `OPENROUTER_API_KEY` from cwd `.env`, environment, or `~/.yhwach/.env`."""
+    load_dotenv()
+    if os.environ.get(ENV_KEY_NAME):
+        return
+    global_env = get_global_env_path()
+    if global_env.is_file():
+        values = dotenv_values(global_env)
+        saved = values.get(ENV_KEY_NAME)
+        if saved:
+            os.environ[ENV_KEY_NAME] = saved
+
+
+def save_api_key(api_key: str, env_path: Path | None = None) -> Path:
+    """Save `OPENROUTER_API_KEY` to `~/.yhwach/.env` (or `env_path`) and current env."""
+    cleaned = api_key.strip()
+    if not cleaned:
+        raise ValueError("API key cannot be empty.")
+
+    target = env_path or get_global_env_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    existing_lines: list[str] = []
+    if target.is_file():
+        existing_lines = target.read_text(encoding="utf-8").splitlines()
+
+    new_line = f"{ENV_KEY_NAME}={cleaned}"
+    updated_lines: list[str] = []
+    replaced = False
+    for line in existing_lines:
+        if line.strip().startswith(f"{ENV_KEY_NAME}="):
+            updated_lines.append(new_line)
+            replaced = True
+        else:
+            updated_lines.append(line)
+    if not replaced:
+        updated_lines.append(new_line)
+
+    target.write_text("\n".join(updated_lines) + "\n", encoding="utf-8")
+    try:
+        os.chmod(target, 0o600)
+    except OSError:
+        pass
+    os.environ[ENV_KEY_NAME] = cleaned
+    return target
+
+
+def clear_saved_api_key(env_path: Path | None = None) -> bool:
+    """Remove `OPENROUTER_API_KEY` from `~/.yhwach/.env` and process env. Returns True if removed."""
+    os.environ.pop(ENV_KEY_NAME, None)
+    target = env_path or get_global_env_path()
+    if not target.is_file():
+        return False
+
+    lines = target.read_text(encoding="utf-8").splitlines()
+    kept = [line for line in lines if not line.strip().startswith(f"{ENV_KEY_NAME}=")]
+    if len(kept) == len(lines):
+        return False
+
+    if kept:
+        target.write_text("\n".join(kept) + "\n", encoding="utf-8")
+    else:
+        target.unlink()
+    return True
 
 
 class ToolCallRequest(BaseModel):
@@ -104,20 +185,13 @@ class OpenRouterClient:
         sdk_client: Any | None = None,
     ) -> None:
         if sdk_client is None:
-            load_dotenv()
-            resolved_key = api_key or os.environ.get("OPENROUTER_API_KEY")
+            load_api_keys()
+            resolved_key = api_key or os.environ.get(ENV_KEY_NAME)
             if not resolved_key:
                 raise ValueError(
-                    "Missing OPENROUTER_API_KEY. Set it in `.env` or environment variables."
+                    "Missing OPENROUTER_API_KEY. Run `yhwach key` or set it in `.env` / environment."
                 )
-            self._client = OpenAI(
-                base_url=OPENROUTER_BASE_URL,
-                api_key=resolved_key,
-                default_headers={
-                    "HTTP-Referer": "https://github.com/yhwach-agent/yhwach",
-                    "X-Title": "yhwach-cli",
-                },
-            )
+            self._client = self._build_sdk_client(resolved_key)
         else:
             self._client = sdk_client
 
@@ -127,6 +201,25 @@ class OpenRouterClient:
         self.max_retries_per_model = max_retries_per_model
         self._sleeper = sleeper
         self._dead_models: set[str] = set()
+
+    def _build_sdk_client(self, resolved_key: str) -> OpenAI:
+        return OpenAI(
+            base_url=OPENROUTER_BASE_URL,
+            api_key=resolved_key,
+            default_headers={
+                "HTTP-Referer": "https://github.com/yhwach-agent/yhwach",
+                "X-Title": "yhwach-cli",
+            },
+        )
+
+    def update_api_key(self, api_key: str) -> None:
+        """Replace the active OpenRouter API key at runtime and reset failed-model state."""
+        cleaned = api_key.strip()
+        if not cleaned:
+            raise ValueError("API key cannot be empty.")
+        os.environ[ENV_KEY_NAME] = cleaned
+        self._client = self._build_sdk_client(cleaned)
+        self._dead_models.clear()
 
     def set_model(self, model: str | None) -> None:
         """Pin a specific OpenRouter model ID, or pass None to restore auto routing."""

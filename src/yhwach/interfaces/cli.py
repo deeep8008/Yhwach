@@ -5,7 +5,6 @@ from pathlib import Path
 import sys
 from typing import Annotated
 
-from dotenv import load_dotenv
 from rich import box
 from rich.console import Console, Group
 from rich.markdown import Markdown
@@ -17,7 +16,14 @@ import typer
 from yhwach import __version__
 from yhwach.agent import CodingAgent
 from yhwach.interfaces.mcp_server import run_mcp_server
-from yhwach.router.client import OpenRouterClient
+from yhwach.router.client import (
+    OpenRouterClient,
+    clear_saved_api_key,
+    get_global_env_path,
+    load_api_keys,
+    mask_api_key,
+    save_api_key,
+)
 from yhwach.router.router import MODEL_PRESETS, ModelRouter, TaskType, resolve_model_choice
 from yhwach.sandbox.docker_backend import is_docker_available
 from yhwach.sandbox.local_backend import LocalRestrictedBackend
@@ -118,6 +124,28 @@ def _prompt_model_picker(agent: CodingAgent) -> str:
     return _apply_model_choice(agent, raw)
 
 
+def _prompt_and_save_api_key(
+    agent: CodingAgent | None = None,
+    direct_key: str | None = None,
+) -> str:
+    """Save an OpenRouter API key to `~/.yhwach/.env` (prompting if `direct_key` omitted)."""
+    raw = direct_key
+    if not raw:
+        mask_input = bool(sys.stdin.isatty() and sys.stdout.isatty())
+        raw = console.input(
+            "[bold cyan]Paste OpenRouter API key > [/bold cyan]",
+            password=mask_input,
+        )
+    saved_path = save_api_key(raw)
+    cleaned = raw.strip()
+    if agent is not None:
+        agent.client.update_api_key(cleaned)
+    console.print(
+        f"[green]Saved API key:[/green] {mask_api_key(cleaned)} [dim]({saved_path})[/dim]"
+    )
+    return cleaned
+
+
 def _init_agent_session(
     repo: Path,
     max_turns: int,
@@ -138,11 +166,24 @@ def _init_agent_session(
     try:
         client = OpenRouterClient()
     except ValueError as exc:
-        console.print(f"[red]Configuration Error:[/red] {exc}")
-        console.print(
-            "Tip: Copy [bold].env.example[/bold] to [bold].env[/bold] and set OPENROUTER_API_KEY."
-        )
-        raise typer.Exit(code=1)
+        if _is_interactive_tty():
+            console.print(
+                "[yellow]No OPENROUTER_API_KEY found.[/yellow] Enter it once to save in "
+                f"[dim]{get_global_env_path()}[/dim]."
+            )
+            try:
+                _prompt_and_save_api_key()
+                client = OpenRouterClient()
+            except (ValueError, EOFError, KeyboardInterrupt) as save_exc:
+                console.print(f"[red]Configuration Error:[/red] {save_exc}")
+                raise typer.Exit(code=1)
+        else:
+            console.print(f"[red]Configuration Error:[/red] {exc}")
+            console.print(
+                "Tip: Run [bold]yhwach key[/bold] to save your OpenRouter API key once, "
+                "or set OPENROUTER_API_KEY."
+            )
+            raise typer.Exit(code=1)
 
     backend = LocalRestrictedBackend() if local else None
     config = AgentConfig(
@@ -279,7 +320,7 @@ def chat(
             f"[bold]Repo:[/bold] {resolved_repo}\n"
             f"[bold]Model:[/bold] {active_model}\n"
             "Ask questions, request fixes, create files, or run tests.\n"
-            "[dim]Commands: /model (switch model), /cost (show spend), /clear (reset memory), exit / quit[/dim]",
+            "[dim]Commands: /model (switch model), /key (change API key), /cost, /clear, exit[/dim]",
             title=f"yhwach v{__version__} Chat",
             border_style="blue",
         )
@@ -316,6 +357,13 @@ def chat(
             arg = user_input.split(None, 1)[1] if " " in user_input else ""
             active_model = _apply_model_choice(agent, arg) if arg else _prompt_model_picker(agent)
             console.print(f"[green]Active model:[/green] {active_model}")
+            continue
+        if cmd == "/key" or cmd.startswith("/key "):
+            arg = user_input.split(None, 1)[1] if " " in user_input else None
+            try:
+                _prompt_and_save_api_key(agent=agent, direct_key=arg)
+            except (ValueError, EOFError, KeyboardInterrupt) as exc:
+                console.print(f"[red]Key update cancelled:[/red] {exc}")
             continue
 
         try:
@@ -357,11 +405,51 @@ def mcp(
 
 
 @app.command()
+def key(
+    value: Annotated[
+        str | None,
+        typer.Argument(help="OpenRouter API key to save (omit to enter interactively)."),
+    ] = None,
+    show: Annotated[
+        bool, typer.Option("--show", help="Display masked current API key and config path.")
+    ] = False,
+    clear: Annotated[
+        bool, typer.Option("--clear", help="Remove the saved API key from ~/.yhwach/.env.")
+    ] = False,
+) -> None:
+    """Save, view, or change your OpenRouter API key in ~/.yhwach/.env."""
+    if clear:
+        removed = clear_saved_api_key()
+        msg = "Removed saved OpenRouter API key." if removed else "No saved key found in ~/.yhwach/.env."
+        console.print(f"[yellow]{msg}[/yellow]")
+        return
+
+    if show:
+        load_api_keys()
+        current = os.environ.get("OPENROUTER_API_KEY")
+        if current:
+            console.print(
+                f"[green]Active key:[/green] {mask_api_key(current)} "
+                f"[dim](config: {get_global_env_path()})[/dim]"
+            )
+        else:
+            console.print("[red]No OPENROUTER_API_KEY configured.[/red]")
+        return
+
+    try:
+        _prompt_and_save_api_key(direct_key=value)
+    except (ValueError, EOFError, KeyboardInterrupt) as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1)
+
+
+@app.command()
 def check() -> None:
     """Inspect Python, Docker sandbox status, OpenRouter config, and model routing."""
-    load_dotenv()
+    load_api_keys()
     docker_ok = is_docker_available()
-    has_key = bool(os.environ.get("OPENROUTER_API_KEY"))
+    current_key = os.environ.get("OPENROUTER_API_KEY")
+    has_key = bool(current_key)
     router = ModelRouter()
 
     table = Table(title=f"yhwach v{__version__} Diagnostics")
@@ -377,7 +465,9 @@ def check() -> None:
     )
     table.add_row(
         "OPENROUTER_API_KEY",
-        "[green]Configured[/green]" if has_key else "[red]Missing (set in .env)[/red]",
+        f"[green]Configured ({mask_api_key(current_key)})[/green]"
+        if has_key and current_key
+        else "[red]Missing (run `yhwach key`)[/red]",
     )
     table.add_row("Explore Route (turn 1 / search)", " -> ".join(router.explore_chain))
     table.add_row("Patch Route (debug / edit)", " -> ".join(router.patch_chain))

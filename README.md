@@ -11,11 +11,10 @@
 Requires Python (`uv`) and an [OpenRouter](https://openrouter.ai/) API key. Works with **`$0.00` free models** (`--free-only`) or paid models (`deepseek`, `openai`, `gemini`, `claude`, `sonar`).
 
 ```powershell
-# 1. Open your project folder & set your OpenRouter API key
+# 1. Open your project folder
 cd path\to\your-project
-$env:OPENROUTER_API_KEY = "sk-or-v1-..."   # or put it in a .env file
 
-# 2. Run a one-off autonomous fix (fixes code, runs tests, and exits)
+# 2. Run a one-off autonomous fix (prompts once for your OpenRouter key & saves to ~/.yhwach/.env)
 uvx yhwach fix "Fix all failing tests"
 
 # Free ($0.00) mode:
@@ -23,6 +22,9 @@ uvx yhwach fix "Fix all failing tests" --free-only
 
 # Or pick a specific model (-m deepseek, openai, hydrogen, carbon, claude, nemotron):
 uvx yhwach fix "Fix all failing tests" -m deepseek
+
+# View or change your saved API key anytime:
+uvx yhwach key
 ```
 
 ### Interactive Chat (`chat`)
@@ -31,7 +33,7 @@ uvx yhwach chat
 ```
 * Pick a model on startup (`0` = auto, `1` = free nemotron, `3` = deepseek, `4` = openai, `5` = online web search, `6` = perplexity sonar, `9` = gemini hydrogen, `10` = carbon, or any OpenRouter model ID).
 * Ask questions, request bug fixes, or create new files—replies render as clean terminal Markdown with live cost tracking.
-* Chat commands: `/model` (switch model mid-chat), `/cost`, `/clear`, and `exit` (return to terminal).
+* Chat commands: `/model` (switch model mid-chat), `/key` (change API key), `/cost`, `/clear`, and `exit` (return to terminal).
 
 > **Prefer installing once?** Run `uv tool install yhwach` (or `pip install yhwach`), then use `yhwach fix "..."`, `yhwach chat`, `yhwach check`, and `yhwach mcp` directly.
 
@@ -105,7 +107,7 @@ git clone https://github.com/deeep8008/Yhwach-Autonomous-CLI-Coding-Agent-Docker
 cd Yhwach-Autonomous-CLI-Coding-Agent-Docker-Sandbox
 uv sync
 
-# Run unit & integration test suite (71 tests)
+# Run unit & integration test suite (73 tests)
 uv run pytest -v
 
 # Run live 15-bug benchmark (requires OPENROUTER_API_KEY)
