@@ -25,12 +25,9 @@ uvx yhwach fix "Fix all failing tests" -m deepseek
 
 # View or change your saved API key anytime:
 uvx yhwach key
-
-# 3. Launch the 3-pane Web Code Studio (AI Chat + Code Editor + Live Sandbox)
-uvx yhwach ui
 ```
 
-### Interactive Terminal Chat (`chat`)
+### Interactive Chat (`chat`)
 ```powershell
 uvx yhwach chat
 ```
@@ -110,7 +107,7 @@ git clone https://github.com/deeep8008/Yhwach-Autonomous-CLI-Coding-Agent-Docker
 cd Yhwach-Autonomous-CLI-Coding-Agent-Docker-Sandbox
 uv sync
 
-# Run unit & integration test suite (77 tests)
+# Run unit & integration test suite (73 tests)
 uv run pytest -v
 
 # Run live 15-bug benchmark (requires OPENROUTER_API_KEY)

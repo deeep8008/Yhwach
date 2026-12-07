@@ -1718,7 +1718,7 @@ wheels = [
 
 [[package]]
 name = "yhwach"
-version = "0.2.0"
+version = "0.2.1"
 source = { editable = "." }
 dependencies = [
     { name = "fastmcp" },
@@ -1728,9 +1728,7 @@ dependencies = [
     { name = "pytest" },
     { name = "python-dotenv" },
     { name = "rich" },
-    { name = "starlette" },
     { name = "typer" },
-    { name = "uvicorn" },
 ]
 
 [package.dev-dependencies]
@@ -1747,9 +1745,7 @@ requires-dist = [
     { name = "pytest", specifier = ">=8.3.0" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
     { name = "rich", specifier = ">=15.0.0" },
-    { name = "starlette", specifier = ">=0.45.0" },
     { name = "typer", specifier = ">=0.29.3" },
-    { name = "uvicorn", specifier = ">=0.32.0" },
 ]
 
 [package.metadata.requires-dev]

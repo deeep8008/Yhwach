@@ -222,26 +222,6 @@ class TestTyperCLI:
         assert "Removed" in res_clear.stdout
         assert not env_file.exists()
 
-    def test_ui_command_configures_and_launches_uvicorn(
-        self, tmp_path: Path, monkeypatch
-    ) -> None:
-        launched: dict = {}
-
-        def fake_run(web_app, host, port, log_level):
-            launched["host"] = host
-            launched["port"] = port
-            launched["app"] = web_app
-
-        monkeypatch.setattr("yhwach.interfaces.cli.uvicorn.run", fake_run)
-        result = runner.invoke(
-            app,
-            ["ui", "--repo", str(tmp_path), "--port", "9091", "--local", "--no-browser"],
-        )
-        assert result.exit_code == 0
-        assert launched["host"] == "127.0.0.1"
-        assert launched["port"] == 9091
-        assert "http://127.0.0.1:9091" in result.stdout
-
 
 class TestFastMCPServer:
     def test_exposes_all_four_tools_and_enforces_repo_boundary(self, tmp_path: Path) -> None:
