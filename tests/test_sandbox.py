@@ -8,7 +8,7 @@ import pytest
 
 from yhwach.sandbox.base import CommandResult, CommandSafetyError, parse_and_validate_command
 from yhwach.sandbox.docker_backend import DockerBackend, is_docker_available
-from yhwach.sandbox.local_backend import LocalRestrictedBackend
+from yhwach.sandbox.local_backend import LocalRestrictedBackend, _resolve_local_argv
 from yhwach.tools.runner import run_command, select_backend
 
 
@@ -81,6 +81,32 @@ class TestLocalRestrictedBackend:
         assert res.timed_out is True
         assert res.exit_code == -1
         assert res.backend == "local"
+
+    def test_prefers_target_repo_venv_when_present(self, tmp_path: Path) -> None:
+        win_python = tmp_path / ".venv" / "Scripts" / "python.exe"
+        win_python.parent.mkdir(parents=True)
+        win_python.write_text("", encoding="utf-8")
+
+        assert _resolve_local_argv(["python", "app.py"], tmp_path) == [
+            str(win_python),
+            "app.py",
+        ]
+        assert _resolve_local_argv(["pytest", "-q"], tmp_path) == [
+            str(win_python),
+            "-m",
+            "pytest",
+            "-q",
+        ]
+
+    def test_falls_back_to_active_interpreter_without_repo_venv(self, tmp_path: Path) -> None:
+        import sys
+
+        assert _resolve_local_argv(["pytest", "-v"], tmp_path) == [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-v",
+        ]
 
 
 class TestDockerBackend:

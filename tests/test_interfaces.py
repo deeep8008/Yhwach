@@ -92,6 +92,28 @@ class TestTyperCLI:
         assert "RESOLVED" in result.stdout
         assert "return a + b" in (tmp_path / "calc.py").read_text(encoding="utf-8")
 
+    def test_chat_command_handles_multi_turn_and_exit(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        mock_client = MagicMock()
+        mock_client.cost_tracker = CostTracker()
+        mock_client.chat.return_value = LLMResponse(
+            model_used="google/gemma-4-31b-it:free",
+            content="Your repo looks clean.",
+            tool_calls=[],
+        )
+        monkeypatch.setattr("yhwach.interfaces.cli.OpenRouterClient", lambda: mock_client)
+
+        result = runner.invoke(
+            app,
+            ["chat", "--repo", str(tmp_path), "--local"],
+            input="explain this repo\n/cost\nexit\n",
+        )
+        assert result.exit_code == 0
+        assert "Your repo looks clean." in result.stdout
+        assert "Session Cost:" in result.stdout
+        assert "Session ended." in result.stdout
+
 
 class TestFastMCPServer:
     def test_exposes_all_four_tools_and_enforces_repo_boundary(self, tmp_path: Path) -> None:

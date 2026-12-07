@@ -74,6 +74,9 @@ uv run yhwach check
 # Fix a bug autonomously
 uv run yhwach fix "tests/test_cart.py fails on 0% discount" --repo /path/to/repo
 
+# Start an interactive multi-turn terminal chat (with codebase tools)
+uv run yhwach chat --repo /path/to/repo
+
 # Start FastMCP stdio server
 uv run yhwach mcp --repo /path/to/repo
 ```

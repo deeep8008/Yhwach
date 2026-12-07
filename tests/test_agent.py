@@ -232,3 +232,32 @@ class TestCodingAgent:
         res_budget = agent_budget.run(tmp_path, "expensive")
         assert res_budget.resolved is False
         assert res_budget.stop_reason == "budget_exceeded"
+
+    def test_preserves_shared_history_across_multi_turn_chat(self, tmp_path: Path) -> None:
+        (tmp_path / "app.py").write_text("VALUE = 10\n", encoding="utf-8")
+        seen_prompts: list[list[dict]] = []
+
+        mock_client = MagicMock()
+        mock_client.cost_tracker = CostTracker()
+        responses = [
+            LLMResponse(model_used="free:free", content="VALUE is 10.", tool_calls=[]),
+            LLMResponse(model_used="free:free", content="Updated to 20.", tool_calls=[]),
+        ]
+
+        def fake_chat(messages, task_type, tools=None, free_only=False):
+            seen_prompts.append([dict(m) for m in messages])
+            return responses.pop(0)
+
+        mock_client.chat.side_effect = fake_chat
+        agent = CodingAgent(client=mock_client, backend=LocalRestrictedBackend())
+        history: list[dict] = []
+
+        r1 = agent.run(tmp_path, "What is VALUE?", history=history)
+        r2 = agent.run(tmp_path, "Change it to 20.", history=history)
+
+        assert r1.summary == "VALUE is 10."
+        assert r2.summary == "Updated to 20."
+        second_call_contents = [str(m.get("content", "")) for m in seen_prompts[1]]
+        assert "What is VALUE?" in second_call_contents
+        assert "VALUE is 10." in second_call_contents
+        assert "Change it to 20." in second_call_contents

@@ -35,14 +35,28 @@ def _build_safe_env() -> dict[str, str]:
     return safe_env
 
 
-def _resolve_local_argv(args: list[str]) -> list[str]:
-    """Map `python` / `pytest` to the active interpreter so tests run reliably."""
+def _find_repo_python(repo_root: Path) -> str | None:
+    """Return the target repo's venv Python path if present, without resolving symlinks."""
+    # Do not call .resolve() on venv python executables: Python relies on the venv
+    # symlink path (`argv[0]`) to locate `pyvenv.cfg` and site-packages.
+    for venv_name in (".venv", "venv"):
+        for rel in (("Scripts", "python.exe"), ("bin", "python")):
+            candidate = repo_root / venv_name / rel[0] / rel[1]
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
+def _resolve_local_argv(args: list[str], repo_root: Path) -> list[str]:
+    """Map `python` / `pytest` to the target repo's venv first, else active interpreter."""
     exe = Path(args[0]).stem.lower()
-    if exe in {"python", "python3"}:
-        return [sys.executable, *args[1:]]
+    if exe not in {"python", "python3", "pytest"}:
+        return args
+
+    python_bin = _find_repo_python(repo_root) or sys.executable
     if exe == "pytest":
-        return [sys.executable, "-m", "pytest", *args[1:]]
-    return args
+        return [python_bin, "-m", "pytest", *args[1:]]
+    return [python_bin, *args[1:]]
 
 
 def _kill_process_tree(pid: int) -> None:
@@ -73,8 +87,8 @@ class LocalRestrictedBackend:
     def run(self, command: str, repo_root: Path, timeout: float = 30.0) -> CommandResult:
         """Execute `command` inside `repo_root` with strict timeout and env isolation."""
         args = parse_and_validate_command(command)
-        resolved_args = _resolve_local_argv(args)
         safe_cwd = repo_root.resolve()
+        resolved_args = _resolve_local_argv(args, safe_cwd)
         safe_env = _build_safe_env()
 
         proc = subprocess.Popen(

@@ -71,12 +71,24 @@ class CodingAgent:
         repo_root: Path,
         task: str,
         on_step: Callable[[StepEvent], None] | None = None,
+        history: list[dict[str, Any]] | None = None,
     ) -> AgentRunResult:
-        """Run the autonomous loop inside `repo_root` until resolved or cutoff reached."""
-        messages: list[dict[str, Any]] = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": task},
-        ]
+        """Run the autonomous loop inside `repo_root` until resolved or cutoff reached.
+
+        When `history` is provided, appends the new user message and assistant replies
+        in-place so multi-turn interactive chat sessions preserve context.
+        """
+        if history is None:
+            messages: list[dict[str, Any]] = [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": task},
+            ]
+        else:
+            messages = history
+            if not messages:
+                messages.append({"role": "system", "content": SYSTEM_PROMPT})
+            messages.append({"role": "user", "content": task})
+
         tool_schemas = get_openai_tool_schemas()
         steps: list[StepEvent] = []
         previous_tools: list[str] = []
@@ -110,6 +122,7 @@ class CodingAgent:
             # Final answer (no tool calls requested) -> agent finished!
             if not response.tool_calls:
                 final_text = response.content or "Task completed."
+                messages.append({"role": "assistant", "content": final_text})
                 event = StepEvent(
                     turn=turn,
                     task_type=task_type,

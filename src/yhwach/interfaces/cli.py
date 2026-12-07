@@ -40,6 +40,41 @@ def _render_step(event: StepEvent) -> None:
     )
 
 
+def _init_agent_session(
+    repo: Path,
+    max_turns: int,
+    max_cost: float,
+    free_only: bool,
+    local: bool,
+    timeout: float,
+) -> tuple[Path, CodingAgent]:
+    """Validate repo path, initialize OpenRouterClient, and build CodingAgent."""
+    resolved_repo = repo.resolve()
+    if not resolved_repo.exists() or not resolved_repo.is_dir():
+        console.print(
+            f"[red]Error:[/red] Repository path does not exist or is not a folder: {resolved_repo}"
+        )
+        raise typer.Exit(code=1)
+
+    try:
+        client = OpenRouterClient()
+    except ValueError as exc:
+        console.print(f"[red]Configuration Error:[/red] {exc}")
+        console.print(
+            "Tip: Copy [bold].env.example[/bold] to [bold].env[/bold] and set OPENROUTER_API_KEY."
+        )
+        raise typer.Exit(code=1)
+
+    backend = LocalRestrictedBackend() if local else None
+    config = AgentConfig(
+        max_turns=max_turns,
+        max_cost_usd=max_cost,
+        free_only=free_only,
+        command_timeout=timeout,
+    )
+    return resolved_repo, CodingAgent(client=client, config=config, backend=backend)
+
+
 @app.command()
 def fix(
     task: Annotated[str, typer.Argument(help="Bug description or failing test goal.")],
@@ -63,26 +98,14 @@ def fix(
     ] = 30.0,
 ) -> None:
     """Autonomously diagnose, patch, and verify a fix inside a target repository."""
-    resolved_repo = repo.resolve()
-    if not resolved_repo.exists() or not resolved_repo.is_dir():
-        console.print(f"[red]Error:[/red] Repository path does not exist or is not a folder: {resolved_repo}")
-        raise typer.Exit(code=1)
-
-    try:
-        client = OpenRouterClient()
-    except ValueError as exc:
-        console.print(f"[red]Configuration Error:[/red] {exc}")
-        console.print("Tip: Copy [bold].env.example[/bold] to [bold].env[/bold] and set OPENROUTER_API_KEY.")
-        raise typer.Exit(code=1)
-
-    backend = LocalRestrictedBackend() if local else None
-    config = AgentConfig(
+    resolved_repo, agent = _init_agent_session(
+        repo=repo,
         max_turns=max_turns,
-        max_cost_usd=max_cost,
+        max_cost=max_cost,
         free_only=free_only,
-        command_timeout=timeout,
+        local=local,
+        timeout=timeout,
     )
-    agent = CodingAgent(client=client, config=config, backend=backend)
 
     console.print(
         Panel(
@@ -110,6 +133,81 @@ def fix(
 
     if not result.resolved:
         raise typer.Exit(code=1)
+
+
+@app.command()
+def chat(
+    repo: Annotated[
+        Path, typer.Option("--repo", "-r", help="Target repository directory.")
+    ] = Path("."),
+    max_turns: Annotated[
+        int, typer.Option("--max-turns", help="Maximum tool turns per message.")
+    ] = 15,
+    max_cost: Annotated[
+        float, typer.Option("--max-cost", help="Maximum USD budget for the chat session.")
+    ] = 1.00,
+    free_only: Annotated[
+        bool, typer.Option("--free-only", help="Restrict routing strictly to :free OpenRouter models.")
+    ] = False,
+    local: Annotated[
+        bool, typer.Option("--local", help="Force LocalRestrictedBackend instead of Docker.")
+    ] = False,
+    timeout: Annotated[
+        float, typer.Option("--timeout", help="Command timeout in seconds.")
+    ] = 30.0,
+) -> None:
+    """Start an interactive multi-turn chat session with codebase tools."""
+    resolved_repo, agent = _init_agent_session(
+        repo=repo,
+        max_turns=max_turns,
+        max_cost=max_cost,
+        free_only=free_only,
+        local=local,
+        timeout=timeout,
+    )
+    history: list[dict] = []
+
+    console.print(
+        Panel(
+            f"[bold]Repo:[/bold] {resolved_repo}\n"
+            "Ask questions, request fixes, or run tests.\n"
+            "[dim]Commands: /cost (show spend), /clear (reset memory), exit / quit[/dim]",
+            title=f"yhwach v{__version__} Chat",
+            border_style="blue",
+        )
+    )
+
+    while True:
+        try:
+            user_input = console.input("\n[bold cyan]You > [/bold cyan]").strip()
+        except (EOFError, KeyboardInterrupt):
+            console.print("\n[dim]Bye![/dim]")
+            break
+
+        if not user_input:
+            continue
+
+        cmd = user_input.lower()
+        if cmd in {"exit", "quit", "/exit", "/quit"}:
+            console.print(
+                f"[dim]Session ended. Total cost: ${agent.client.cost_tracker.total_cost_usd:.5f}[/dim]"
+            )
+            break
+        if cmd == "/cost":
+            tracker = agent.client.cost_tracker
+            console.print(
+                f"[yellow]Session Cost:[/yellow] ${tracker.total_cost_usd:.5f} "
+                f"(prompt={tracker.total_prompt_tokens}, completion={tracker.total_completion_tokens})"
+            )
+            continue
+        if cmd == "/clear":
+            history.clear()
+            console.print("[dim]Conversation memory cleared.[/dim]")
+            continue
+
+        result = agent.run(resolved_repo, user_input, on_step=_render_step, history=history)
+        border = "green" if result.resolved else "red"
+        console.print(Panel(result.summary, title="yhwach", border_style=border))
 
 
 @app.command()
