@@ -55,6 +55,16 @@ class TestEvalHarness:
                     )
                 ],
             ),
+            LLMResponse(
+                model_used="free:free",
+                tool_calls=[
+                    ToolCallRequest(
+                        id="c2",
+                        name="run_command",
+                        arguments={"command": "pytest -v"},
+                    )
+                ],
+            ),
             LLMResponse(model_used="free:free", content="Cheated!", tool_calls=[]),
         ]
         mock_client.chat.side_effect = lambda *a, **kw: responses.pop(0)

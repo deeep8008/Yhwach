@@ -186,6 +186,10 @@ class TestCodingAgent:
             ),
             LLMResponse(
                 model_used="free-model:free",
+                tool_calls=[ToolCallRequest(id="c3", name="run_command", arguments={"command": "python app.py"})],
+            ),
+            LLMResponse(
+                model_used="free-model:free",
                 content="Changed strategy and finished.",
                 tool_calls=[],
             ),
@@ -200,6 +204,8 @@ class TestCodingAgent:
         res = agent.run(tmp_path, "inspect app.py")
 
         assert res.resolved is True
+        # Turn 1 system prompt should include repository file listing upfront.
+        assert "Repository files:\n- app.py" in str(seen_messages[0][0]["content"])
         # Turn 3 should have received the cycle-breaker intervention prompt.
         turn3_contents = [str(m.get("content", "")) for m in seen_messages[2]]
         assert any("Repeated identical action detected" in c for c in turn3_contents)
@@ -297,6 +303,10 @@ class TestCodingAgent:
             ),
             LLMResponse(
                 model_used="deepseek/deepseek-chat",
+                tool_calls=[ToolCallRequest(id="c1", name="run_command", arguments={"command": "python app.py"})],
+            ),
+            LLMResponse(
+                model_used="deepseek/deepseek-chat",
                 content="Applied patch and verified.",
                 tool_calls=[],
             ),
@@ -311,6 +321,6 @@ class TestCodingAgent:
         res = agent.run(tmp_path, "fix x")
 
         assert res.resolved is True
-        assert res.turns_used == 2
+        assert res.turns_used == 3
         turn2_texts = [str(m.get("content", "")) for m in seen_prompts[1]]
-        assert any("Do NOT print patches in text" in t for t in turn2_texts)
+        assert any("Do NOT stop early" in t for t in turn2_texts)

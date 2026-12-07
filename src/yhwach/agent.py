@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any, Callable
 
@@ -11,6 +12,7 @@ from yhwach.router.router import TaskType
 from yhwach.sandbox.base import ExecutionBackend
 from yhwach.state import AgentConfig, AgentRunResult, StepEvent
 from yhwach.tools.base import ToolResult
+from yhwach.tools.code_search import IGNORED_DIRS
 from yhwach.tools.registry import dispatch_tool, get_openai_tool_schemas
 
 SYSTEM_PROMPT = """You are yhwach, an autonomous, surgical software engineering agent.
@@ -30,6 +32,26 @@ Rules for tools:
    - NEVER use shell operators (`&&`, `||`, `;`, `|`, `>`, `<`) or `cd` in `run_command`.
    - NEVER re-run the same failing test command without calling `apply_patch` to change code first.
 5. NEVER paste `<<<<<<< SEARCH` diffs in plain text or ask the user for permission to apply patches. Always call `apply_patch` directly and verify ALL tests pass via `run_command` before giving your final answer."""
+
+
+def _list_repo_files(repo_root: Path, max_files: int = 100) -> list[str]:
+    """List relative repository file paths upfront so the agent never guesses filenames."""
+    resolved_root = repo_root.resolve()
+    files: list[str] = []
+
+    for dirpath, dirnames, filenames in os.walk(resolved_root, followlinks=False):
+        dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_DIRS)
+        for filename in sorted(filenames):
+            full_path = Path(dirpath) / filename
+            try:
+                rel = full_path.resolve().relative_to(resolved_root).as_posix()
+            except ValueError:
+                continue
+            files.append(rel)
+            if len(files) >= max_files:
+                return files
+
+    return files
 
 
 def _tool_signature(name: str, arguments: dict[str, Any]) -> str:
@@ -81,15 +103,19 @@ class CodingAgent:
         When `history` is provided, appends the new user message and assistant replies
         in-place so multi-turn interactive chat sessions preserve context.
         """
+        repo_files = _list_repo_files(repo_root)
+        files_preview = "\n".join(f"- {f}" for f in repo_files) if repo_files else "(empty)"
+        system_prompt = f"{SYSTEM_PROMPT}\n\nRepository files:\n{files_preview}"
+
         if history is None:
             messages: list[dict[str, Any]] = [
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": system_prompt},
                 {"role": "user", "content": task},
             ]
         else:
             messages = history
             if not messages:
-                messages.append({"role": "system", "content": SYSTEM_PROMPT})
+                messages.append({"role": "system", "content": system_prompt})
             messages.append({"role": "user", "content": task})
 
         tool_schemas = get_openai_tool_schemas()
@@ -98,6 +124,8 @@ class CodingAgent:
         last_turn_signatures: list[str] = []
         consecutive_repeats = 0
         bailout_nudges = 0
+        saw_run_command = False
+        last_run_exit_nonzero = False
 
         for turn in range(1, self.config.max_turns + 1):
             if self.client.cost_tracker.total_cost_usd >= self.config.max_cost_usd:
@@ -132,6 +160,10 @@ class CodingAgent:
                     "<<<<<<< search" in lower_text
                     or "would you like me to" in lower_text
                     or "shall i proceed" in lower_text
+                    or "could you please confirm" in lower_text
+                    or "do not exist" in lower_text
+                    or (not saw_run_command)
+                    or last_run_exit_nonzero
                 )
                 if history is None and looks_like_bailout and bailout_nudges < 2:
                     bailout_nudges += 1
@@ -140,8 +172,9 @@ class CodingAgent:
                         {
                             "role": "user",
                             "content": (
-                                "Do NOT print patches in text or ask for confirmation. "
-                                "Call `apply_patch` and `run_command` directly right now."
+                                "Do NOT stop early, ask the user, or print patches as text. "
+                                "Read the listed repository files via `read_file`, edit them via "
+                                "`apply_patch`, and verify all tests pass via `run_command`."
                             ),
                         }
                     )
@@ -204,6 +237,9 @@ class CodingAgent:
                     backend=self.backend,
                     command_timeout=self.config.command_timeout,
                 )
+                if tc.name == "run_command":
+                    saw_run_command = True
+                    last_run_exit_nonzero = (not result.success) or ("exit_code=0" not in result.output)
                 messages.append(
                     {
                         "role": "tool",
