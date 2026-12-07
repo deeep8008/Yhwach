@@ -99,6 +99,11 @@ class TestPricingAndRouter:
         assert resolve_model_choice("/model perplexity/sonar") == "perplexity/sonar"
         assert resolve_model_choice("online") == "openai/gpt-4o-mini:online"
         assert resolve_model_choice("sonar") == "perplexity/sonar"
+        assert resolve_model_choice("hydrogen") == "google/gemini-4-hydrogen"
+        assert resolve_model_choice("gemini") == "google/gemini-4-hydrogen"
+        assert resolve_model_choice("carbon") == "google/gemini-4-carbon"
+        assert resolve_model_choice("9") == "google/gemini-4-hydrogen"
+        assert resolve_model_choice("10") == "google/gemini-4-carbon"
         assert resolve_model_choice("4") == "openai/gpt-4o-mini"
         assert resolve_model_choice("anthropic/claude-3.5-sonnet") == "anthropic/claude-3.5-sonnet"
 

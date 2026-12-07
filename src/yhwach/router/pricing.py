@@ -16,6 +16,8 @@ MODEL_PRICING: dict[str, ModelPrice] = {
     "openai/gpt-4o-mini": ModelPrice(input_per_million=0.15, output_per_million=0.60),
     "anthropic/claude-3.5-sonnet": ModelPrice(input_per_million=3.00, output_per_million=15.00),
     "anthropic/claude-sonnet-4": ModelPrice(input_per_million=3.00, output_per_million=15.00),
+    "google/gemini-4-hydrogen": ModelPrice(input_per_million=1.50, output_per_million=7.50),
+    "google/gemini-4-carbon": ModelPrice(input_per_million=4.00, output_per_million=20.00),
 }
 
 DEFAULT_PAID_PRICE = ModelPrice(input_per_million=1.00, output_per_million=3.00)

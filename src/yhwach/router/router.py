@@ -33,6 +33,8 @@ MODEL_PRESETS: list[tuple[str, str, str]] = [
     ("sonar", "perplexity/sonar", "Perplexity Sonar (live web search)"),
     ("gpt4o", "openai/gpt-4o", "OpenAI GPT-4o (flagship)"),
     ("claude", "anthropic/claude-sonnet-4", "Anthropic Claude Sonnet 4"),
+    ("hydrogen", "google/gemini-4-hydrogen", "Google Gemini 4 Hydrogen"),
+    ("carbon", "google/gemini-4-carbon", "Google Gemini 4 Carbon (flagship)"),
 ]
 
 _EXTRA_ALIASES: dict[str, str] = {
@@ -42,6 +44,9 @@ _EXTRA_ALIASES: dict[str, str] = {
     "sonnet": "anthropic/claude-sonnet-4",
     "claude-sonnet": "anthropic/claude-sonnet-4",
     "perplexity": "perplexity/sonar",
+    "gemini": "google/gemini-4-hydrogen",
+    "gemini-hydrogen": "google/gemini-4-hydrogen",
+    "gemini-carbon": "google/gemini-4-carbon",
 }
 
 
