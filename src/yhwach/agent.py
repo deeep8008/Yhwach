@@ -29,7 +29,7 @@ Rules for tools:
    - Only allowed executables: pytest, python, python3, uv, ruff, mypy, node, npm.
    - NEVER use shell operators (`&&`, `||`, `;`, `|`, `>`, `<`) or `cd` in `run_command`.
    - NEVER re-run the same failing test command without calling `apply_patch` to change code first.
-5. Verify ALL tests pass before giving your final answer. Keep edits minimal."""
+5. NEVER paste `<<<<<<< SEARCH` diffs in plain text or ask the user for permission to apply patches. Always call `apply_patch` directly and verify ALL tests pass via `run_command` before giving your final answer."""
 
 
 def _tool_signature(name: str, arguments: dict[str, Any]) -> str:
@@ -97,6 +97,7 @@ class CodingAgent:
         previous_tools: list[str] = []
         last_turn_signatures: list[str] = []
         consecutive_repeats = 0
+        bailout_nudges = 0
 
         for turn in range(1, self.config.max_turns + 1):
             if self.client.cost_tracker.total_cost_usd >= self.config.max_cost_usd:
@@ -123,9 +124,30 @@ class CodingAgent:
                 free_only=self.config.free_only,
             )
 
-            # Final answer (no tool calls requested) -> agent finished!
+            # Final answer (no tool calls requested) -> check for lazy text-only bailout in fix mode.
             if not response.tool_calls:
                 final_text = response.content or "Task completed."
+                lower_text = final_text.lower()
+                looks_like_bailout = (
+                    "<<<<<<< search" in lower_text
+                    or "would you like me to" in lower_text
+                    or "shall i proceed" in lower_text
+                )
+                if history is None and looks_like_bailout and bailout_nudges < 2:
+                    bailout_nudges += 1
+                    messages.append({"role": "assistant", "content": final_text})
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                "Do NOT print patches in text or ask for confirmation. "
+                                "Call `apply_patch` and `run_command` directly right now."
+                            ),
+                        }
+                    )
+                    previous_tools = ["apply_patch"]
+                    continue
+
                 messages.append({"role": "assistant", "content": final_text})
                 event = StepEvent(
                     turn=turn,

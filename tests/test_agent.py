@@ -280,3 +280,37 @@ class TestCodingAgent:
         assert res.resolved is False
         assert res.stop_reason == "stuck_in_loop"
         assert res.turns_used == 4
+
+    def test_nudges_when_model_prints_patch_text_instead_of_tool_call(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+        seen_prompts: list[list[dict]] = []
+
+        mock_client = MagicMock()
+        mock_client.cost_tracker = CostTracker()
+        responses = [
+            LLMResponse(
+                model_used="free:free",
+                content="<<<<<<< SEARCH\nx = 1\n=======\nx = 2\n>>>>>>> REPLACE\nWould you like me to proceed?",
+                tool_calls=[],
+            ),
+            LLMResponse(
+                model_used="deepseek/deepseek-chat",
+                content="Applied patch and verified.",
+                tool_calls=[],
+            ),
+        ]
+
+        def fake_chat(messages, task_type, tools=None, free_only=False):
+            seen_prompts.append([dict(m) for m in messages])
+            return responses.pop(0)
+
+        mock_client.chat.side_effect = fake_chat
+        agent = CodingAgent(client=mock_client, backend=LocalRestrictedBackend())
+        res = agent.run(tmp_path, "fix x")
+
+        assert res.resolved is True
+        assert res.turns_used == 2
+        turn2_texts = [str(m.get("content", "")) for m in seen_prompts[1]]
+        assert any("Do NOT print patches in text" in t for t in turn2_texts)
