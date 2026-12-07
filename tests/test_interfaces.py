@@ -160,6 +160,31 @@ class TestTyperCLI:
         assert "Model / API Error" in result.stdout
         assert "Back online." in result.stdout
 
+    def test_chat_renders_markdown_tables_cleanly(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        mock_client = MagicMock()
+        mock_client.cost_tracker = CostTracker()
+        mock_client.chat.return_value = LLMResponse(
+            model_used="perplexity/sonar",
+            cost_usd=0.0005,
+            content="**Top Movies**\n\n| Rank | Movie |\n|---|---|\n| 1 | Endgame |",
+            tool_calls=[],
+        )
+        monkeypatch.setattr("yhwach.interfaces.cli.OpenRouterClient", lambda: mock_client)
+
+        result = runner.invoke(
+            app,
+            ["chat", "--repo", str(tmp_path), "--local"],
+            input="movies\nexit\n",
+        )
+        assert result.exit_code == 0
+        assert "Top Movies" in result.stdout
+        assert "Endgame" in result.stdout
+        # Raw markdown pipes/delimiters should be rendered as a table, not literal '|---|---|'.
+        assert "|---|---|" not in result.stdout
+        assert "perplexity/sonar" in result.stdout
+
 
 class TestFastMCPServer:
     def test_exposes_all_four_tools_and_enforces_repo_boundary(self, tmp_path: Path) -> None:

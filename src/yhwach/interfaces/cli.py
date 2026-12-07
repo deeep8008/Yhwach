@@ -6,9 +6,12 @@ import sys
 from typing import Annotated
 
 from dotenv import load_dotenv
-from rich.console import Console
+from rich import box
+from rich.console import Console, Group
+from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.table import Table
+from rich.text import Text
 import typer
 
 from yhwach import __version__
@@ -37,6 +40,49 @@ def _render_step(event: StepEvent) -> None:
         f"[dim]{event.model_used}[/dim] -> "
         f"[green]{tools_label}[/green] "
         f"[yellow](${event.cost_usd:.5f})[/yellow]"
+    )
+
+
+def _render_chat_step(event: StepEvent) -> None:
+    """Show a subtle progress line only when tools ran; final reply goes in the Markdown panel."""
+    if not event.tool_calls:
+        return
+    tools_label = ", ".join(event.tool_calls)
+    console.print(
+        f"  [dim]Turn {event.turn} • {event.model_used} • {tools_label} (${event.cost_usd:.5f})[/dim]"
+    )
+
+
+def _run_with_spinner(
+    agent: CodingAgent,
+    repo_root: Path,
+    task: str,
+    on_step,
+    history: list[dict] | None = None,
+):
+    """Run agent with a live dots spinner on interactive TTYs."""
+    if _is_interactive_tty():
+        with console.status("[cyan]Thinking...[/cyan]", spinner="dots"):
+            return agent.run(repo_root, task, on_step=on_step, history=history)
+    return agent.run(repo_root, task, on_step=on_step, history=history)
+
+
+def _render_chat_reply(result, active_model: str) -> None:
+    """Render an assistant response with formatted Rich Markdown and model/cost metadata."""
+    last_model = result.steps[-1].model_used if result.steps else active_model
+    turn_cost = sum(step.cost_usd for step in result.steps)
+    border = "green" if result.resolved else "red"
+    title_color = "bold green" if result.resolved else "bold red"
+
+    console.print(
+        Panel(
+            Markdown(result.summary),
+            title=f"[{title_color}]yhwach[/{title_color}] [dim]• {last_model}[/dim]",
+            subtitle=f"[dim]{result.turns_used} turn(s) • ${turn_cost:.5f}[/dim]",
+            border_style=border,
+            box=box.ROUNDED,
+            padding=(1, 2),
+        )
     )
 
 
@@ -161,19 +207,23 @@ def fix(
         )
     )
 
-    result = agent.run(resolved_repo, task, on_step=_render_step)
+    result = _run_with_spinner(agent, resolved_repo, task, on_step=_render_step)
 
     status_color = "green" if result.resolved else "red"
     status_label = "RESOLVED" if result.resolved else "STOPPED"
+    header = Text.from_markup(
+        f"[bold {status_color}]{status_label}[/bold {status_color}] "
+        f"({result.stop_reason})\n"
+        f"[bold]Turns:[/bold] {result.turns_used}  |  "
+        f"[bold]Total Cost:[/bold] ${result.total_cost_usd:.5f}"
+    )
     console.print(
         Panel(
-            f"[bold {status_color}]{status_label}[/bold {status_color}] "
-            f"({result.stop_reason})\n"
-            f"[bold]Turns:[/bold] {result.turns_used}  |  "
-            f"[bold]Total Cost:[/bold] ${result.total_cost_usd:.5f}\n\n"
-            f"{result.summary}",
+            Group(header, Text(""), Markdown(result.summary)),
             title="Run Summary",
             border_style=status_color,
+            box=box.ROUNDED,
+            padding=(1, 2),
         )
     )
 
@@ -269,7 +319,9 @@ def chat(
             continue
 
         try:
-            result = agent.run(resolved_repo, user_input, on_step=_render_step, history=history)
+            result = _run_with_spinner(
+                agent, resolved_repo, user_input, on_step=_render_chat_step, history=history
+            )
         except RuntimeError as exc:
             if history and history[-1].get("role") == "user":
                 history.pop()
@@ -278,11 +330,11 @@ def chat(
                     f"[red]{exc}[/red]\n\n[dim]Tip: run /model to switch to another model or /model auto.[/dim]",
                     title="Model / API Error",
                     border_style="red",
+                    box=box.ROUNDED,
                 )
             )
             continue
-        border = "green" if result.resolved else "red"
-        console.print(Panel(result.summary, title="yhwach", border_style=border))
+        _render_chat_reply(result, active_model)
 
 
 @app.command()
