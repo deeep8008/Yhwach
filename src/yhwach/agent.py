@@ -16,7 +16,7 @@ from yhwach.tools.registry import dispatch_tool, get_openai_tool_schemas
 SYSTEM_PROMPT = """You are yhwach, an autonomous, surgical software engineering agent.
 Your job is to diagnose and fix bugs in the target repository safely and efficiently.
 
-Workflow:
+Rules for tools:
 1. Use `search_code` to locate relevant files and symbols.
 2. Use `read_file` to inspect exact code and tests before editing.
 3. Use `apply_patch` with exact Search/Replace blocks:
@@ -25,8 +25,11 @@ Workflow:
    =======
    new code lines
    >>>>>>> REPLACE
-4. Use `run_command` (e.g. `pytest`) to verify your fix passes all tests.
-5. Never stop until tests pass, or explain clearly if blocked. Keep edits minimal."""
+4. Use `run_command` to run tests (e.g. `pytest -v` or `python -m pytest -v`).
+   - Only allowed executables: pytest, python, python3, uv, ruff, mypy, node, npm.
+   - NEVER use shell operators (`&&`, `||`, `;`, `|`, `>`, `<`) or `cd` in `run_command`.
+   - NEVER re-run the same failing test command without calling `apply_patch` to change code first.
+5. Verify ALL tests pass before giving your final answer. Keep edits minimal."""
 
 
 def _tool_signature(name: str, arguments: dict[str, Any]) -> str:
@@ -93,6 +96,7 @@ class CodingAgent:
         steps: list[StepEvent] = []
         previous_tools: list[str] = []
         last_turn_signatures: list[str] = []
+        consecutive_repeats = 0
 
         for turn in range(1, self.config.max_turns + 1):
             if self.client.cost_tracker.total_cost_usd >= self.config.max_cost_usd:
@@ -198,17 +202,29 @@ class CodingAgent:
             if on_step:
                 on_step(event)
 
-            # Cycle detection: if identical tool call(s) repeat consecutively, intervene.
+            # Cycle detection: nudge once, hard-stop if the model stays stuck 3 turns in a row.
             if last_turn_signatures and current_signatures == last_turn_signatures:
+                consecutive_repeats += 1
+                if consecutive_repeats >= 3:
+                    return AgentRunResult(
+                        resolved=False,
+                        summary="Stopped: repeated the exact same action 3 times without progress.",
+                        stop_reason="stuck_in_loop",
+                        turns_used=turn,
+                        total_cost_usd=self.client.cost_tracker.total_cost_usd,
+                        steps=steps,
+                    )
                 messages.append(
                     {
                         "role": "user",
                         "content": (
-                            "Repeated identical action detected. Step back, re-read the exact "
-                            "code and error output, and try a different approach."
+                            "Repeated identical action detected. Do NOT repeat the same command "
+                            "or read again — analyze the error and apply a fix via `apply_patch`."
                         ),
                     }
                 )
+            else:
+                consecutive_repeats = 0
 
             last_turn_signatures = current_signatures
             previous_tools = current_tool_names

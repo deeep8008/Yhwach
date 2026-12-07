@@ -261,3 +261,22 @@ class TestCodingAgent:
         assert "What is VALUE?" in second_call_contents
         assert "VALUE is 10." in second_call_contents
         assert "Change it to 20." in second_call_contents
+
+    def test_hard_stops_when_stuck_in_repeated_loop(self, tmp_path: Path) -> None:
+        (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+        mock_client = MagicMock()
+        mock_client.cost_tracker = CostTracker()
+        mock_client.chat.return_value = LLMResponse(
+            model_used="free:free",
+            tool_calls=[ToolCallRequest(id="c1", name="read_file", arguments={"path": "app.py"})],
+        )
+
+        agent = CodingAgent(
+            client=mock_client,
+            config=AgentConfig(max_turns=10),
+            backend=LocalRestrictedBackend(),
+        )
+        res = agent.run(tmp_path, "loop forever")
+        assert res.resolved is False
+        assert res.stop_reason == "stuck_in_loop"
+        assert res.turns_used == 4
