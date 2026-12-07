@@ -3,7 +3,9 @@
 import os
 from pathlib import Path
 import sys
+import threading
 from typing import Annotated
+import webbrowser
 
 from rich import box
 from rich.console import Console, Group
@@ -12,10 +14,12 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 import typer
+import uvicorn
 
 from yhwach import __version__
 from yhwach.agent import CodingAgent
 from yhwach.interfaces.mcp_server import run_mcp_server
+from yhwach.interfaces.web_ui import create_web_app
 from yhwach.router.client import (
     OpenRouterClient,
     clear_saved_api_key,
@@ -402,6 +406,49 @@ def mcp(
 
     backend = LocalRestrictedBackend() if local else None
     run_mcp_server(repo_root=resolved_repo, backend=backend)
+
+
+@app.command()
+def ui(
+    repo: Annotated[
+        Path, typer.Option("--repo", "-r", help="Target repository directory.")
+    ] = Path("."),
+    port: Annotated[
+        int, typer.Option("--port", "-p", help="Local port for yhwach Code Studio.")
+    ] = 8765,
+    model: Annotated[
+        str | None,
+        typer.Option("--model", "-m", help="Initial OpenRouter model alias or ID."),
+    ] = None,
+    local: Annotated[
+        bool, typer.Option("--local", help="Force LocalRestrictedBackend instead of Docker.")
+    ] = False,
+    no_browser: Annotated[
+        bool, typer.Option("--no-browser", help="Start the server without opening a browser tab.")
+    ] = False,
+) -> None:
+    """Launch the 3-pane local Web Code Studio (AI Chat, Code Editor, Sandbox Console)."""
+    resolved_repo = repo.resolve()
+    if not resolved_repo.exists() or not resolved_repo.is_dir():
+        console.print(f"[red]Error:[/red] Repository path does not exist: {resolved_repo}")
+        raise typer.Exit(code=1)
+
+    url = f"http://127.0.0.1:{port}"
+    console.print(
+        Panel(
+            f"[bold]Repo:[/bold] {resolved_repo}\n"
+            f"[bold]Studio URL:[/bold] [cyan]{url}[/cyan]\n"
+            "[dim]Press Ctrl+C to stop the server.[/dim]",
+            title=f"yhwach v{__version__} Studio",
+            border_style="cyan",
+            box=box.ROUNDED,
+        )
+    )
+
+    web_app = create_web_app(repo_root=resolved_repo, local=local, initial_model=model)
+    if not no_browser:
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    uvicorn.run(web_app, host="127.0.0.1", port=port, log_level="warning")
 
 
 @app.command()
