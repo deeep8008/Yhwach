@@ -1,12 +1,60 @@
 # yhwach
 
-**Sandboxed Self-Correcting CLI Coding Agent, Task-Aware OpenRouter Router, and FastMCP Server.**
+**Autonomous CLI Coding Agent, Task-Aware Model Router, and FastMCP Server.**
 
-`yhwach` is an autonomous terminal coding agent built in pure Python (no heavy framework abstractions) that locates bugs, applies surgical AST-verified patches, verifies fixes inside an isolated Docker/local sandbox, and benchmarks itself across 15 backend bug fixtures.
+`yhwach` finds bugs in your codebase, edits or creates files safely, runs tests in a sandbox to verify its own fixes, and works out of the box via PyPI (`uvx yhwach`) or inside Cursor / Claude Desktop via MCP.
 
 ---
 
-## Architecture
+## Quickstart (Zero Setup)
+
+Requires Python (`uv`) and an [OpenRouter](https://openrouter.ai/) API key. Works with **`$0.00` free models** (`--free-only`) or paid models (`deepseek`, `openai`, `gemini`, `claude`, `sonar`).
+
+```powershell
+# 1. Open your project folder & set your OpenRouter API key
+cd path\to\your-project
+$env:OPENROUTER_API_KEY = "sk-or-v1-..."   # or put it in a .env file
+
+# 2. Run a one-off autonomous fix (fixes code, runs tests, and exits)
+uvx yhwach fix "Fix all failing tests"
+
+# Free ($0.00) mode:
+uvx yhwach fix "Fix all failing tests" --free-only
+
+# Or pick a specific model (-m deepseek, openai, hydrogen, carbon, claude, nemotron):
+uvx yhwach fix "Fix all failing tests" -m deepseek
+```
+
+### Interactive Chat (`chat`)
+```powershell
+uvx yhwach chat
+```
+* Pick a model on startup (`0` = auto, `1` = free nemotron, `3` = deepseek, `4` = openai, `5` = online web search, `6` = perplexity sonar, `9` = gemini hydrogen, `10` = carbon, or any OpenRouter model ID).
+* Ask questions, request bug fixes, or create new files—replies render as clean terminal Markdown with live cost tracking.
+* Chat commands: `/model` (switch model mid-chat), `/cost`, `/clear`, and `exit` (return to terminal).
+
+> **Prefer installing once?** Run `uv tool install yhwach` (or `pip install yhwach`), then use `yhwach fix "..."`, `yhwach chat`, `yhwach check`, and `yhwach mcp` directly.
+
+*(Docker Desktop is used automatically when running; otherwise `yhwach` automatically falls back to a restricted local subprocess. Pass `--local` anytime to skip Docker.)*
+
+---
+
+## Benchmark Results (15 Backend & Systems Bug Fixtures)
+
+Measured live via `uv run python -m evals.harness --local --out evals/results.json` (original `tests/` are restored before final grading so the agent cannot cheat by modifying tests):
+
+| Metric | Observed Result |
+| :--- | :--- |
+| **Bugs Resolved** | **15 / 15 (100.0%)** |
+| **Average Turns per Fix** | **4.53 turns** |
+| **Average Cost per Fix** | **$0.00443** |
+| **Total Benchmark Spend (15 bugs)** | **$0.06638** |
+
+Per-fixture telemetry is saved in [`evals/results.json`](evals/results.json).
+
+---
+
+## How It Works (Architecture)
 
 ```text
                 ┌──────────────────────────────────────┐
@@ -16,7 +64,7 @@
                                    ▼
                 ┌──────────────────────────────────────┐
                 │      CodingAgent State Machine       │
-                │  (Loop Control, Cycle Breaker, IDs)  │
+                │  (5 Tools, Loop Guard, Anti-Bailout) │
                 └──────────────────┬───────────────────┘
                                    │
          ┌─────────────────────────┼─────────────────────────┐
@@ -24,87 +72,43 @@
 ┌──────────────────┐     ┌───────────────────┐     ┌───────────────────┐
 │ OpenRouterRouter │     │ Context Compactor │     │ Execution Sandbox │
 │ • :free explore  │     │ • Preserves last  │     │ • Docker (--net   │
-│ • Paid patch     │     │   2 turns raw     │     │   none, 256m RAM) │
+│ • Smart patch    │     │   2 turns raw     │     │   none, 256m RAM) │
 │ • 18 RPM bucket  │     │ • Keeps tool IDs  │     │ • LocalRestricted │
-│ • Jitter retries │     │ • 1-line pruning  │     │   fallback+psutil │
+│ • Jitter + skip  │     │ • 1-line pruning  │     │   fallback+psutil │
 └──────────────────┘     └───────────────────┘     └───────────────────┘
 ```
 
----
+### Core Engineering Highlights
 
-## Key Engineering Features
-
-1. **Surgical Search/Replace Patch Engine (`apply_patch`)**:
-   - Uses `<<<<<<< SEARCH / ======= / >>>>>>> REPLACE` blocks instead of fragile unified diffs or full-file rewrites.
-   - Preserves Windows `CRLF` (`\r\n`) and Unix `LF` (`\n`) byte-for-byte via `write_bytes()`.
-   - Rejects ambiguous multi-location matches (reporting exact line numbers), applies multi-block patches atomically in memory, and validates Python syntax via `ast.parse()` before touching disk.
-2. **Path & Sandbox Isolation (`resolve_safe_path`, `DockerBackend`, `LocalRestrictedBackend`)**:
-   - Canonicalizes relative/absolute paths and symlinks with `.resolve()` + `.is_relative_to()` to block directory traversal and null-byte injection.
-   - Primary runner isolates execution in Docker (`--network none`, `--memory 256m`, `--pids-limit 64`, `PYTHONDONTWRITEBYTECODE=1`) and forcefully removes timed-out containers (`docker rm -f`).
-   - Automatic Windows/non-Docker fallback (`LocalRestrictedBackend`) uses `shell=False`, command allowlists, stripped environment variables (hiding `OPENROUTER_API_KEY`), and `psutil` process-tree termination.
-3. **Resilient Task-Aware OpenRouter Router**:
-   - Routes exploration turns to `:free` OpenRouter models (`$0.00`) and escalates debugging/patching turns to frontier models.
-   - Protects `:free` 20 RPM caps using a client-side `TokenBucketRateLimiter` (18 RPM), Full Jitter exponential backoff on `429`, fallback cascades across models, and regex extraction for raw JSON tool outputs.
-4. **Tool-Safe Context Compaction & Cycle Detection**:
-   - Condenses verbose older tool logs while keeping the system prompt, task, last 2 turns, and every `tool_call_id` link intact.
-   - Hashes `(tool_name, args)` per turn to detect stuck repeat loops and inject corrective nudges.
-5. **Dual Interfaces (`Typer` CLI + `FastMCP`)**:
-   - `yhwach fix` for autonomous terminal bug resolution with live turn & cost telemetry.
-   - `yhwach mcp` to expose the 4 sandboxed codebase tools (`search_code`, `read_file`, `apply_patch`, `run_command`) to Cursor or Claude Desktop.
-6. **Anti-Cheat 15-Bug Eval Harness (`evals/`)**:
-   - Benchmarks pass rate, average turns, and average USD cost across 15 backend/systems Python bug fixtures (`TokenBucket`, `LRUCache`, `CircuitBreaker`, `deep_merge`, `semver`, `topological sort`, etc.), restoring untouched `tests/` before final grading.
+1. **Safe File Editing & Creation (`apply_patch`, `write_file`)**:
+   - Applies atomic Search/Replace blocks (preserving `CRLF`/`LF` line endings) or creates new files cleanly.
+   - Blocks directory escapes (`resolve_safe_path`), rejects ambiguous matches, and validates Python syntax with `ast.parse()` before writing to disk.
+2. **Sandboxed Test Execution (`run_command`)**:
+   - Runs tests/linters inside Docker (`--network none`, `--memory 256m`, `--pids-limit 64`) or falls back to a restricted subprocess with `shell=False`, command allowlists, stripped secrets (`OPENROUTER_API_KEY` hidden), and `psutil` process-tree cleanup on timeout.
+3. **Cost-Aware Routing & Resilience**:
+   - Automatically uses `:free` models for initial exploration and escalates to stronger coding models for patching—or pins any user-chosen model (`--model` / `/model`).
+   - Built-in `TokenBucketRateLimiter` (18 RPM), Full Jitter retries, session dead-model memory (skips failing models on later turns), and automatic toolless fallback for search-only models like `perplexity/sonar`.
+4. **Tool-Safe Context & Loop Protection**:
+   - Compacts verbose older tool outputs past `12,000` tokens while keeping recent turns and `tool_call_id` pairings valid.
+   - Hashes tool calls per turn to break infinite loops and nudges against unverified early stops.
+5. **FastMCP Integration (`yhwach mcp`)**:
+   - Exposes all 5 sandboxed tools (`search_code`, `read_file`, `apply_patch`, `write_file`, `run_command`) over stdio for Cursor and Claude Desktop.
+6. **Anti-Cheat Eval Harness (`evals/`)**:
+   - Benchmarks pass rate, turns, and cost across 15 backend bug fixtures while restoring untouched `tests/` before grading.
 
 ---
 
-## Quickstart
+## Local Development & Tests
 
 ```bash
-# Clone and install with uv
-git clone https://github.com/deeep8008/Yhwach.git
-cd Yhwach
+git clone https://github.com/deeep8008/Yhwach-Autonomous-CLI-Coding-Agent-Docker-Sandbox.git
+cd Yhwach-Autonomous-CLI-Coding-Agent-Docker-Sandbox
 uv sync
 
-# Configure OpenRouter API key
-cp .env.example .env
-# Edit .env and set OPENROUTER_API_KEY=...
-
-# Check environment, sandbox backend, and routing chains
-uv run yhwach check
-
-# Fix a bug autonomously
-uv run yhwach fix "tests/test_cart.py fails on 0% discount" --repo /path/to/repo
-
-# Start an interactive multi-turn terminal chat (with codebase tools)
-uv run yhwach chat --repo /path/to/repo
-
-# Start FastMCP stdio server
-uv run yhwach mcp --repo /path/to/repo
-```
-
----
-
-## Benchmark Results (15 Backend & Systems Bug Fixtures)
-
-Measured live via `uv run python -m evals.harness --local --out evals/results.json` (with untouched `tests/` restored before final grading):
-
-| Metric | Observed Result |
-| :--- | :--- |
-| **Bugs Resolved** | **15 / 15 (100.0%)** |
-| **Average Turns per Fix** | **4.53 turns** |
-| **Average Cost per Fix** | **$0.00443** |
-| **Total Benchmark Spend (15 bugs)** | **$0.06638** |
-
-Full per-fixture telemetry is recorded in [`evals/results.json`](evals/results.json).
-
----
-
-## Running Tests & Benchmarks
-
-```bash
-# Run full unit + fixture verification suite (56 tests)
+# Run unit & integration test suite (71 tests)
 uv run pytest -v
 
-# Run live benchmark across all 15 bug fixtures (requires OPENROUTER_API_KEY in .env)
+# Run live 15-bug benchmark (requires OPENROUTER_API_KEY)
 uv run python -m evals.harness --local --out evals/results.json
 ```
 
