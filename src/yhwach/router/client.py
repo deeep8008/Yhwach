@@ -213,6 +213,15 @@ class OpenRouterClient:
                     else:
                         self._dead_models.add(model)
                 except APIStatusError as exc:
+                    # Some search-only models (e.g. perplexity/sonar) reject OpenAI `tools`; retry once without tools.
+                    if tools and exc.status_code in {400, 404} and "tool" in str(exc).lower():
+                        try:
+                            raw_resp = self._call_single_model(model, messages, None)
+                            return self._normalize_response(model, raw_resp)
+                        except Exception as inner_exc:
+                            errors.append(f"{model} (without tools): {inner_exc}")
+                            self._dead_models.add(model)
+                            break
                     # Non-retriable HTTP error (e.g. 402 credits / 404 model missing) -> failover fast.
                     errors.append(f"{model}: HTTP {exc.status_code} {exc}")
                     self._dead_models.add(model)

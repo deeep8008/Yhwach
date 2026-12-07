@@ -268,7 +268,19 @@ def chat(
             console.print(f"[green]Active model:[/green] {active_model}")
             continue
 
-        result = agent.run(resolved_repo, user_input, on_step=_render_step, history=history)
+        try:
+            result = agent.run(resolved_repo, user_input, on_step=_render_step, history=history)
+        except RuntimeError as exc:
+            if history and history[-1].get("role") == "user":
+                history.pop()
+            console.print(
+                Panel(
+                    f"[red]{exc}[/red]\n\n[dim]Tip: run /model to switch to another model or /model auto.[/dim]",
+                    title="Model / API Error",
+                    border_style="red",
+                )
+            )
+            continue
         border = "green" if result.resolved else "red"
         console.print(Panel(result.summary, title="yhwach", border_style=border))
 

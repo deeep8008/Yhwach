@@ -96,6 +96,9 @@ class TestPricingAndRouter:
         assert resolve_model_choice("auto") is None
         assert resolve_model_choice("0") is None
         assert resolve_model_choice("openai") == "openai/gpt-4o-mini"
+        assert resolve_model_choice("/model perplexity/sonar") == "perplexity/sonar"
+        assert resolve_model_choice("online") == "openai/gpt-4o-mini:online"
+        assert resolve_model_choice("sonar") == "perplexity/sonar"
         assert resolve_model_choice("4") == "openai/gpt-4o-mini"
         assert resolve_model_choice("anthropic/claude-3.5-sonnet") == "anthropic/claude-3.5-sonnet"
 
@@ -219,3 +222,25 @@ class TestOpenRouterClient:
         assert r1.model_used == "nvidia/nemotron-3.5-lightning:free"
         assert r2.model_used == "nvidia/nemotron-3.5-lightning:free"
         assert sdk.chat.completions.create.call_count == 3
+
+    def test_retries_without_tools_for_search_only_models(self) -> None:
+        sdk = MagicMock()
+        sdk.chat.completions.create.side_effect = [
+            _make_status_error(404, "No endpoints found that support tool use."),
+            _fake_completion(content="Dec 18, 2026"),
+        ]
+
+        client = OpenRouterClient(
+            router=ModelRouter(pinned_model="perplexity/sonar"),
+            sleeper=lambda _: None,
+            sdk_client=sdk,
+        )
+        res = client.chat(
+            [{"role": "user", "content": "release date"}],
+            task_type=TaskType.EXPLORE,
+            tools=[{"type": "function", "function": {"name": "search_code"}}],
+        )
+
+        assert res.model_used == "perplexity/sonar"
+        assert res.content == "Dec 18, 2026"
+        assert "tools" not in sdk.chat.completions.create.call_args_list[1].kwargs

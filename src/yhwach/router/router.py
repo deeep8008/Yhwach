@@ -29,15 +29,19 @@ MODEL_PRESETS: list[tuple[str, str, str]] = [
     ("gemma", "google/gemma-4-31b-it:free", "Google Gemma 4 31B (:free)"),
     ("deepseek", "deepseek/deepseek-chat", "DeepSeek Chat (low-cost coding)"),
     ("openai", "openai/gpt-4o-mini", "OpenAI GPT-4o mini (fast)"),
+    ("online", "openai/gpt-4o-mini:online", "OpenAI GPT-4o mini + live web search"),
+    ("sonar", "perplexity/sonar", "Perplexity Sonar (live web search)"),
     ("gpt4o", "openai/gpt-4o", "OpenAI GPT-4o (flagship)"),
     ("claude", "anthropic/claude-sonnet-4", "Anthropic Claude Sonnet 4"),
 ]
 
 _EXTRA_ALIASES: dict[str, str] = {
     "gpt-4o-mini": "openai/gpt-4o-mini",
+    "gpt-4o-mini:online": "openai/gpt-4o-mini:online",
     "gpt-4o": "openai/gpt-4o",
     "sonnet": "anthropic/claude-sonnet-4",
     "claude-sonnet": "anthropic/claude-sonnet-4",
+    "perplexity": "perplexity/sonar",
 }
 
 
@@ -45,6 +49,12 @@ def resolve_model_choice(choice: str) -> str | None:
     """Resolve a menu number, shortcut alias, or OpenRouter ID into a model string (None = auto)."""
     cleaned = choice.strip()
     lower = cleaned.lower()
+    for prefix in ("/models ", "/model "):
+        if lower.startswith(prefix):
+            cleaned = cleaned[len(prefix) :].strip()
+            lower = cleaned.lower()
+            break
+
     if not cleaned or lower in {"0", "auto", "default"}:
         return None
 

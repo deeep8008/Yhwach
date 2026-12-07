@@ -140,6 +140,26 @@ class TestTyperCLI:
         mock_client.set_model.assert_any_call("deepseek/deepseek-chat")
         mock_client.set_model.assert_any_call(None)
 
+    def test_chat_handles_model_error_without_crashing(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        mock_client = MagicMock()
+        mock_client.cost_tracker = CostTracker()
+        mock_client.chat.side_effect = [
+            RuntimeError("invalid model ID"),
+            LLMResponse(model_used="openai/gpt-4o-mini", content="Back online.", tool_calls=[]),
+        ]
+        monkeypatch.setattr("yhwach.interfaces.cli.OpenRouterClient", lambda: mock_client)
+
+        result = runner.invoke(
+            app,
+            ["chat", "--repo", str(tmp_path), "--local"],
+            input="hello\n/model openai\nhi again\nexit\n",
+        )
+        assert result.exit_code == 0
+        assert "Model / API Error" in result.stdout
+        assert "Back online." in result.stdout
+
 
 class TestFastMCPServer:
     def test_exposes_all_four_tools_and_enforces_repo_boundary(self, tmp_path: Path) -> None:
