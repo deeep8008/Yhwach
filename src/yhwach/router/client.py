@@ -128,6 +128,12 @@ class OpenRouterClient:
         self._sleeper = sleeper
         self._dead_models: set[str] = set()
 
+    def set_model(self, model: str | None) -> None:
+        """Pin a specific OpenRouter model ID, or pass None to restore auto routing."""
+        self.router.pinned_model = model
+        if model:
+            self._dead_models.discard(model)
+
     def _call_single_model(
         self,
         model: str,

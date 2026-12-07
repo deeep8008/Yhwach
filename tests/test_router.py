@@ -10,7 +10,7 @@ import pytest
 from yhwach.router.client import OpenRouterClient, extract_tool_calls_from_text
 from yhwach.router.pricing import CostTracker, calculate_cost_usd
 from yhwach.router.rate_limiter import TokenBucketRateLimiter, compute_backoff_delay
-from yhwach.router.router import ModelRouter, TaskType
+from yhwach.router.router import ModelRouter, TaskType, resolve_model_choice
 
 
 def _make_rate_limit_error(msg: str = "429 Too Many Requests") -> RateLimitError:
@@ -91,6 +91,18 @@ class TestPricingAndRouter:
         assert explore[0].endswith(":free")
         assert not patch[0].endswith(":free")
         assert all(m.endswith(":free") for m in free_patch)
+
+    def test_resolve_model_choice_and_pinned_routing(self) -> None:
+        assert resolve_model_choice("auto") is None
+        assert resolve_model_choice("0") is None
+        assert resolve_model_choice("openai") == "openai/gpt-4o-mini"
+        assert resolve_model_choice("4") == "openai/gpt-4o-mini"
+        assert resolve_model_choice("anthropic/claude-3.5-sonnet") == "anthropic/claude-3.5-sonnet"
+
+        router = ModelRouter(pinned_model="openai/gpt-4o-mini")
+        assert router.select_candidates(TaskType.EXPLORE) == ["openai/gpt-4o-mini"]
+        assert router.select_candidates(TaskType.PATCH) == ["openai/gpt-4o-mini"]
+        assert all(m.endswith(":free") for m in router.select_candidates(TaskType.PATCH, free_only=True))
 
 
 class TestOpenRouterClient:

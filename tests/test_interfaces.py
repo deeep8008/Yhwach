@@ -114,6 +114,32 @@ class TestTyperCLI:
         assert "Session Cost:" in result.stdout
         assert "Session ended." in result.stdout
 
+    def test_chat_allows_picking_and_switching_models(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        mock_client = MagicMock()
+        mock_client.cost_tracker = CostTracker()
+        mock_client.chat.return_value = LLMResponse(
+            model_used="openai/gpt-4o-mini",
+            content="Using OpenAI now.",
+            tool_calls=[],
+        )
+        monkeypatch.setattr("yhwach.interfaces.cli.OpenRouterClient", lambda: mock_client)
+        monkeypatch.setattr("yhwach.interfaces.cli._is_interactive_tty", lambda: True)
+
+        result = runner.invoke(
+            app,
+            ["chat", "--repo", str(tmp_path), "--local"],
+            input="openai\nhi\n/model deepseek\n/model auto\nexit\n",
+        )
+        assert result.exit_code == 0
+        assert "Model: openai/gpt-4o-mini" in result.stdout
+        assert "Active model: deepseek/deepseek-chat" in result.stdout
+        assert "Active model: auto" in result.stdout
+        mock_client.set_model.assert_any_call("openai/gpt-4o-mini")
+        mock_client.set_model.assert_any_call("deepseek/deepseek-chat")
+        mock_client.set_model.assert_any_call(None)
+
 
 class TestFastMCPServer:
     def test_exposes_all_four_tools_and_enforces_repo_boundary(self, tmp_path: Path) -> None:

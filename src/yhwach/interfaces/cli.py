@@ -15,7 +15,7 @@ from yhwach import __version__
 from yhwach.agent import CodingAgent
 from yhwach.interfaces.mcp_server import run_mcp_server
 from yhwach.router.client import OpenRouterClient
-from yhwach.router.router import ModelRouter, TaskType
+from yhwach.router.router import MODEL_PRESETS, ModelRouter, TaskType, resolve_model_choice
 from yhwach.sandbox.docker_backend import is_docker_available
 from yhwach.sandbox.local_backend import LocalRestrictedBackend
 from yhwach.state import AgentConfig, StepEvent
@@ -40,6 +40,38 @@ def _render_step(event: StepEvent) -> None:
     )
 
 
+def _is_interactive_tty() -> bool:
+    """Return True only when attached to a live interactive terminal."""
+    return bool(sys.stdin.isatty() and sys.stdout.isatty())
+
+
+def _apply_model_choice(agent: CodingAgent, choice: str) -> str:
+    """Pin `choice` (alias, preset number, OpenRouter ID, or 'auto') on the agent's router."""
+    model_id = resolve_model_choice(choice)
+    agent.client.set_model(model_id)
+    agent.client.router.pinned_model = model_id
+    return model_id or "auto"
+
+
+def _prompt_model_picker(agent: CodingAgent) -> str:
+    """Display curated OpenRouter models and let the user pick one or type any model ID."""
+    table = Table(title="Select Model (or enter any OpenRouter ID, e.g. openai/gpt-4o)")
+    table.add_column("#", style="bold cyan", width=3)
+    table.add_column("Alias", style="green")
+    table.add_column("Model ID")
+    table.add_column("Notes", style="dim")
+
+    for idx, (alias, model_id, desc) in enumerate(MODEL_PRESETS):
+        table.add_row(str(idx), alias, model_id or "(explore -> patch)", desc)
+
+    console.print(table)
+    try:
+        raw = console.input("[bold cyan]Model [# / alias / ID, Enter=auto] > [/bold cyan]")
+    except (EOFError, KeyboardInterrupt):
+        return agent.client.router.pinned_model or "auto"
+    return _apply_model_choice(agent, raw)
+
+
 def _init_agent_session(
     repo: Path,
     max_turns: int,
@@ -47,7 +79,8 @@ def _init_agent_session(
     free_only: bool,
     local: bool,
     timeout: float,
-) -> tuple[Path, CodingAgent]:
+    model: str | None = None,
+) -> tuple[Path, CodingAgent, str]:
     """Validate repo path, initialize OpenRouterClient, and build CodingAgent."""
     resolved_repo = repo.resolve()
     if not resolved_repo.exists() or not resolved_repo.is_dir():
@@ -72,7 +105,9 @@ def _init_agent_session(
         free_only=free_only,
         command_timeout=timeout,
     )
-    return resolved_repo, CodingAgent(client=client, config=config, backend=backend)
+    agent = CodingAgent(client=client, config=config, backend=backend)
+    active_model = _apply_model_choice(agent, model) if model is not None else "auto"
+    return resolved_repo, agent, active_model
 
 
 @app.command()
@@ -81,6 +116,14 @@ def fix(
     repo: Annotated[
         Path, typer.Option("--repo", "-r", help="Target repository directory.")
     ] = Path("."),
+    model: Annotated[
+        str | None,
+        typer.Option(
+            "--model",
+            "-m",
+            help="OpenRouter model ID or alias (e.g. openai, deepseek, nemotron, claude, auto).",
+        ),
+    ] = None,
     max_turns: Annotated[
         int, typer.Option("--max-turns", help="Maximum agent turns before stopping.")
     ] = 15,
@@ -98,18 +141,21 @@ def fix(
     ] = 30.0,
 ) -> None:
     """Autonomously diagnose, patch, and verify a fix inside a target repository."""
-    resolved_repo, agent = _init_agent_session(
+    resolved_repo, agent, active_model = _init_agent_session(
         repo=repo,
         max_turns=max_turns,
         max_cost=max_cost,
         free_only=free_only,
         local=local,
         timeout=timeout,
+        model=model,
     )
 
     console.print(
         Panel(
-            f"[bold]Repo:[/bold] {resolved_repo}\n[bold]Task:[/bold] {task}",
+            f"[bold]Repo:[/bold] {resolved_repo}\n"
+            f"[bold]Model:[/bold] {active_model}\n"
+            f"[bold]Task:[/bold] {task}",
             title=f"yhwach v{__version__}",
             border_style="blue",
         )
@@ -140,6 +186,14 @@ def chat(
     repo: Annotated[
         Path, typer.Option("--repo", "-r", help="Target repository directory.")
     ] = Path("."),
+    model: Annotated[
+        str | None,
+        typer.Option(
+            "--model",
+            "-m",
+            help="OpenRouter model ID or alias (e.g. openai, deepseek, nemotron, claude, auto).",
+        ),
+    ] = None,
     max_turns: Annotated[
         int, typer.Option("--max-turns", help="Maximum tool turns per message.")
     ] = 15,
@@ -157,21 +211,25 @@ def chat(
     ] = 30.0,
 ) -> None:
     """Start an interactive multi-turn chat session with codebase tools."""
-    resolved_repo, agent = _init_agent_session(
+    resolved_repo, agent, active_model = _init_agent_session(
         repo=repo,
         max_turns=max_turns,
         max_cost=max_cost,
         free_only=free_only,
         local=local,
         timeout=timeout,
+        model=model,
     )
+    if model is None and _is_interactive_tty():
+        active_model = _prompt_model_picker(agent)
     history: list[dict] = []
 
     console.print(
         Panel(
             f"[bold]Repo:[/bold] {resolved_repo}\n"
-            "Ask questions, request fixes, or run tests.\n"
-            "[dim]Commands: /cost (show spend), /clear (reset memory), exit / quit[/dim]",
+            f"[bold]Model:[/bold] {active_model}\n"
+            "Ask questions, request fixes, create files, or run tests.\n"
+            "[dim]Commands: /model (switch model), /cost (show spend), /clear (reset memory), exit / quit[/dim]",
             title=f"yhwach v{__version__} Chat",
             border_style="blue",
         )
@@ -203,6 +261,11 @@ def chat(
         if cmd == "/clear":
             history.clear()
             console.print("[dim]Conversation memory cleared.[/dim]")
+            continue
+        if cmd in {"/model", "/models"} or cmd.startswith("/model "):
+            arg = user_input.split(None, 1)[1] if " " in user_input else ""
+            active_model = _apply_model_choice(agent, arg) if arg else _prompt_model_picker(agent)
+            console.print(f"[green]Active model:[/green] {active_model}")
             continue
 
         result = agent.run(resolved_repo, user_input, on_step=_render_step, history=history)
