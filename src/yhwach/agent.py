@@ -21,12 +21,13 @@ Your job is to diagnose and fix bugs in the target repository safely and efficie
 Rules for tools:
 1. Use `search_code` to locate relevant files and symbols.
 2. Use `read_file` to inspect exact code and tests before editing.
-3. Use `apply_patch` with exact Search/Replace blocks:
+3. Use `apply_patch` with exact Search/Replace blocks to edit existing files:
    <<<<<<< SEARCH
    old code lines
    =======
    new code lines
    >>>>>>> REPLACE
+   Use `write_file` when creating new files (or set `overwrite=True` if replacing an entire file).
 4. Use `run_command` to run tests (e.g. `pytest -v` or `python -m pytest -v`).
    - Only allowed executables: pytest, python, python3, uv, ruff, mypy, node, npm.
    - NEVER use shell operators (`&&`, `||`, `;`, `|`, `>`, `<`) or `cd` in `run_command`.

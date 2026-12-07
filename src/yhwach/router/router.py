@@ -11,8 +11,8 @@ class TaskType(str, Enum):
 
 
 DEFAULT_EXPLORE_CHAIN: list[str] = [
-    "google/gemma-4-31b-it:free",
     "nvidia/nemotron-3.5-lightning:free",
+    "google/gemma-4-31b-it:free",
     "deepseek/deepseek-chat",
 ]
 

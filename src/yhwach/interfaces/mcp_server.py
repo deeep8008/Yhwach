@@ -1,4 +1,4 @@
-"""FastMCP server exposing yhwach's 4 sandboxed codebase tools."""
+"""FastMCP server exposing yhwach's 5 sandboxed codebase tools."""
 
 from pathlib import Path
 from typing import Any
@@ -8,7 +8,7 @@ from fastmcp import FastMCP
 from yhwach.sandbox.base import ExecutionBackend
 from yhwach.tools.code_search import search_code
 from yhwach.tools.file_reader import read_file
-from yhwach.tools.patcher import apply_patch
+from yhwach.tools.patcher import apply_patch, write_file
 from yhwach.tools.runner import run_command, select_backend
 
 
@@ -57,13 +57,25 @@ def create_mcp_server(
 
     @mcp.tool(
         name="apply_patch",
-        description="Apply Search/Replace patch blocks to a file with Python AST syntax verification.",
+        description="Apply Search/Replace patch blocks to an existing file with Python AST syntax verification.",
     )
     def mcp_apply_patch(path: str, patch: str) -> dict[str, Any]:
         return apply_patch(
             repo_root=resolved_root,
             path=path,
             patch=patch,
+        ).model_dump()
+
+    @mcp.tool(
+        name="write_file",
+        description="Create a new UTF-8 file (or overwrite if overwrite=True) with Python AST syntax verification.",
+    )
+    def mcp_write_file(path: str, content: str, overwrite: bool = False) -> dict[str, Any]:
+        return write_file(
+            repo_root=resolved_root,
+            path=path,
+            content=content,
+            overwrite=overwrite,
         ).model_dump()
 
     @mcp.tool(

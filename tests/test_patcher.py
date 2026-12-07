@@ -3,7 +3,7 @@
 from pathlib import Path
 import pytest
 
-from yhwach.tools.patcher import apply_patch
+from yhwach.tools.patcher import apply_patch, write_file
 
 
 @pytest.fixture
@@ -152,5 +152,35 @@ class TestApplyPatch:
             "../../outside.py",
             "<<<<<<< SEARCH\na\n=======\nb\n>>>>>>> REPLACE",
         )
+        assert escape.success is False
+        assert "Access denied" in (escape.error or "")
+
+
+class TestWriteFile:
+    def test_creates_new_file_with_parent_dirs(self, sample_repo: Path) -> None:
+        res = write_file(sample_repo, "src/nested/helper.py", "def ok():\n    return True\n")
+        assert res.success is True
+        assert "Created" in res.output
+        assert (sample_repo / "src" / "nested" / "helper.py").read_text(encoding="utf-8") == (
+            "def ok():\n    return True\n"
+        )
+
+    def test_refuses_overwrite_unless_explicit(self, sample_repo: Path) -> None:
+        refused = write_file(sample_repo, "src/cart.py", "x = 1\n")
+        assert refused.success is False
+        assert "already exists" in (refused.error or "")
+
+        allowed = write_file(sample_repo, "src/cart.py", "x = 1\n", overwrite=True)
+        assert allowed.success is True
+        assert "Overwrote" in allowed.output
+        assert (sample_repo / "src" / "cart.py").read_text(encoding="utf-8") == "x = 1\n"
+
+    def test_rejects_syntax_error_and_path_traversal(self, sample_repo: Path) -> None:
+        bad = write_file(sample_repo, "src/broken.py", "def broken(\n")
+        assert bad.success is False
+        assert "SyntaxError" in (bad.error or "")
+        assert not (sample_repo / "src" / "broken.py").exists()
+
+        escape = write_file(sample_repo, "../../outside.py", "x = 1\n")
         assert escape.success is False
         assert "Access denied" in (escape.error or "")

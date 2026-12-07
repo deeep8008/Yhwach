@@ -122,7 +122,13 @@ class TestFastMCPServer:
 
         tools = asyncio.run(server.list_tools())
         tool_names = {t.name for t in tools}
-        assert tool_names == {"search_code", "read_file", "apply_patch", "run_command"}
+        assert tool_names == {"search_code", "read_file", "apply_patch", "write_file", "run_command"}
+
+        write_res = asyncio.run(
+            server.call_tool("write_file", {"path": "created.py", "content": "Y = 99\n"})
+        )
+        assert "Created" in str(write_res)
+        assert (tmp_path / "created.py").read_text(encoding="utf-8") == "Y = 99\n"
 
         read_res = asyncio.run(server.call_tool("read_file", {"path": "hello.py"}))
         assert "x = 42" in str(read_res)

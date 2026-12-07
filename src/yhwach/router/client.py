@@ -126,6 +126,7 @@ class OpenRouterClient:
         self.cost_tracker = cost_tracker or CostTracker()
         self.max_retries_per_model = max_retries_per_model
         self._sleeper = sleeper
+        self._dead_models: set[str] = set()
 
     def _call_single_model(
         self,
@@ -190,9 +191,10 @@ class OpenRouterClient:
     ) -> LLMResponse:
         """Send chat completion using routed models with retry + fallback cascade."""
         candidates = self.router.select_candidates(task_type=task_type, free_only=free_only)
+        active_candidates = [m for m in candidates if m not in self._dead_models] or candidates
         errors: list[str] = []
 
-        for model in candidates:
+        for model in active_candidates:
             for attempt in range(self.max_retries_per_model + 1):
                 try:
                     raw_resp = self._call_single_model(model, messages, tools)
@@ -202,9 +204,12 @@ class OpenRouterClient:
                     if attempt < self.max_retries_per_model:
                         delay = compute_backoff_delay(attempt)
                         self._sleeper(delay)
+                    else:
+                        self._dead_models.add(model)
                 except APIStatusError as exc:
                     # Non-retriable HTTP error (e.g. 402 credits / 404 model missing) -> failover fast.
                     errors.append(f"{model}: HTTP {exc.status_code} {exc}")
+                    self._dead_models.add(model)
                     break
 
         summary = "; ".join(errors)

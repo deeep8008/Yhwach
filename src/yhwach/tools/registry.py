@@ -9,7 +9,7 @@ from yhwach.sandbox.base import ExecutionBackend
 from yhwach.tools.base import ToolResult
 from yhwach.tools.code_search import search_code
 from yhwach.tools.file_reader import read_file
-from yhwach.tools.patcher import apply_patch
+from yhwach.tools.patcher import apply_patch, write_file
 from yhwach.tools.runner import run_command
 
 
@@ -37,6 +37,15 @@ class ApplyPatchArgs(BaseModel):
     )
 
 
+class WriteFileArgs(BaseModel):
+    path: str = Field(..., description="Relative path to create or overwrite inside the repository.")
+    content: str = Field(..., description="Complete UTF-8 content to write to the file.")
+    overwrite: bool = Field(
+        default=False,
+        description="Set True only to replace an existing file; prefer `apply_patch` for edits.",
+    )
+
+
 class RunCommandArgs(BaseModel):
     command: str = Field(
         ...,
@@ -55,7 +64,11 @@ TOOL_MODELS: dict[str, tuple[type[BaseModel], str]] = {
     ),
     "apply_patch": (
         ApplyPatchArgs,
-        "Apply surgical Search/Replace block edits to a file with Python AST syntax verification.",
+        "Apply surgical Search/Replace block edits to an existing file with Python AST verification.",
+    ),
+    "write_file": (
+        WriteFileArgs,
+        "Create a new file (or overwrite when overwrite=True) with Python AST syntax verification.",
     ),
     "run_command": (
         RunCommandArgs,
@@ -125,6 +138,13 @@ def dispatch_tool(
             repo_root=repo_root,
             path=validated.path,
             patch=validated.patch,
+        )
+    if isinstance(validated, WriteFileArgs):
+        return write_file(
+            repo_root=repo_root,
+            path=validated.path,
+            content=validated.content,
+            overwrite=validated.overwrite,
         )
     if isinstance(validated, RunCommandArgs):
         return run_command(

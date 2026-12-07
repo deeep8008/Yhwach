@@ -181,3 +181,29 @@ class TestOpenRouterClient:
         )
         with pytest.raises(RuntimeError, match="All candidate models failed"):
             client.chat([{"role": "user", "content": "fix"}], task_type=TaskType.PATCH)
+
+    def test_remembers_failed_model_and_skips_on_subsequent_calls(self) -> None:
+        sdk = MagicMock()
+        sdk.chat.completions.create.side_effect = [
+            _make_status_error(404, "Model not found"),
+            _fake_completion(content="Turn 1 ok"),
+            _fake_completion(content="Turn 2 ok"),
+        ]
+
+        client = OpenRouterClient(
+            router=ModelRouter(
+                explore_chain=[
+                    "broken/model:free",
+                    "nvidia/nemotron-3.5-lightning:free",
+                ]
+            ),
+            free_rate_limiter=TokenBucketRateLimiter(burst_capacity=10),
+            sleeper=lambda _: None,
+            sdk_client=sdk,
+        )
+        r1 = client.chat([{"role": "user", "content": "turn1"}], task_type=TaskType.EXPLORE)
+        r2 = client.chat([{"role": "user", "content": "turn2"}], task_type=TaskType.EXPLORE)
+
+        assert r1.model_used == "nvidia/nemotron-3.5-lightning:free"
+        assert r2.model_used == "nvidia/nemotron-3.5-lightning:free"
+        assert sdk.chat.completions.create.call_count == 3

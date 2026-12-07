@@ -74,7 +74,11 @@ class TestToolRegistry:
     def test_generates_openai_schemas_and_validates_args(self, tmp_path: Path) -> None:
         schemas = get_openai_tool_schemas()
         names = {s["function"]["name"] for s in schemas}
-        assert names == {"search_code", "read_file", "apply_patch", "run_command"}
+        assert names == {"search_code", "read_file", "apply_patch", "write_file", "run_command"}
+
+        created = dispatch_tool(tmp_path, "write_file", {"path": "sub/new_mod.py", "content": "A = 1\n"})
+        assert created.success is True
+        assert (tmp_path / "sub" / "new_mod.py").read_text(encoding="utf-8") == "A = 1\n"
 
         bad_args = dispatch_tool(tmp_path, "read_file", {"path": "x.py", "start_line": "not-an-int"})
         assert bad_args.success is False

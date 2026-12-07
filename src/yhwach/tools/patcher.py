@@ -74,6 +74,20 @@ def _parse_patch_blocks(patch_text: str) -> list[PatchBlock]:
     return blocks
 
 
+def _check_python_syntax(target: Path, text: str, action: str) -> ToolResult | None:
+    """Validate Python AST syntax before writing `.py` files."""
+    if target.suffix != ".py":
+        return None
+    try:
+        ast.parse(text)
+    except SyntaxError as exc:
+        return ToolResult(
+            success=False,
+            error=f"{action} rejected (Python SyntaxError on line {exc.lineno}): {exc.msg}",
+        )
+    return None
+
+
 def _find_match_lines(text: str, needle: str) -> list[int]:
     """Return 1-indexed starting line numbers for every occurrence of `needle` in `text`."""
     match_lines: list[int] = []
@@ -149,14 +163,9 @@ def apply_patch(repo_root: Path, path: str, patch: str) -> ToolResult:
 
         updated = updated.replace(block.search, block.replace, 1)
 
-    if target.suffix == ".py":
-        try:
-            ast.parse(updated)
-        except SyntaxError as exc:
-            return ToolResult(
-                success=False,
-                error=f"Patch rejected (Python SyntaxError on line {exc.lineno}): {exc.msg}",
-            )
+    syntax_error = _check_python_syntax(target, updated, "Patch")
+    if syntax_error is not None:
+        return syntax_error
 
     final_text = updated.replace("\n", "\r\n") if uses_crlf else updated
     # Write UTF-8 bytes directly so Windows does not double-convert \r\n -> \r\r\n.
@@ -165,4 +174,45 @@ def apply_patch(repo_root: Path, path: str, patch: str) -> ToolResult:
     return ToolResult(
         success=True,
         output=f"Successfully applied {len(blocks)} patch block(s) to '{path}'.",
+    )
+
+
+def write_file(
+    repo_root: Path,
+    path: str,
+    content: str,
+    overwrite: bool = False,
+) -> ToolResult:
+    """Create a new UTF-8 file (or overwrite when requested) inside `repo_root`."""
+    try:
+        target = resolve_safe_path(repo_root, path)
+    except PathTraversalError as exc:
+        return ToolResult(success=False, error=str(exc))
+
+    existed = target.exists()
+    if existed:
+        if target.is_dir():
+            return ToolResult(success=False, error=f"Path is a directory, not a file: '{path}'.")
+        if not overwrite:
+            return ToolResult(
+                success=False,
+                error=(
+                    f"File already exists: '{path}'. "
+                    "Use `apply_patch` for edits or pass overwrite=True."
+                ),
+            )
+
+    normalized = content.replace("\r\n", "\n")
+    syntax_error = _check_python_syntax(target, normalized, "Write")
+    if syntax_error is not None:
+        return syntax_error
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(normalized.encode("utf-8"))
+
+    line_count = len(normalized.splitlines())
+    verb = "Overwrote" if existed else "Created"
+    return ToolResult(
+        success=True,
+        output=f"{verb} '{path}' ({line_count} line(s)).",
     )
