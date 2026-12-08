@@ -100,6 +100,7 @@ class TestPricingAndRouter:
         assert explore[0].endswith(":free")
         assert not patch[0].endswith(":free")
         assert all(m.endswith(":free") for m in free_patch)
+        assert "nvidia/nemotron-3.5-lightning:free" in free_patch
 
     def test_resolve_model_choice_and_pinned_routing(self) -> None:
         assert resolve_model_choice("auto") is None

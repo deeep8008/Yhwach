@@ -1,4 +1,4 @@
-"""Verification tests for the 15 benchmark fixtures and anti-cheat eval harness."""
+"""Verification tests for the 50 benchmark fixtures and anti-cheat eval harness."""
 
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -13,9 +13,9 @@ from yhwach.state import AgentConfig
 
 
 class TestEvalFixtures:
-    def test_all_15_fixtures_exist_and_fail_before_fix(self) -> None:
+    def test_all_50_fixtures_exist_and_fail_before_fix(self) -> None:
         fixtures = discover_fixtures()
-        assert len(fixtures) == 15
+        assert len(fixtures) == 50
 
         backend = LocalRestrictedBackend()
         for fixture in fixtures:

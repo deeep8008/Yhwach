@@ -19,6 +19,7 @@ DEFAULT_EXPLORE_CHAIN: list[str] = [
 DEFAULT_PATCH_CHAIN: list[str] = [
     "deepseek/deepseek-chat",
     "openai/gpt-4o-mini",
+    "nvidia/nemotron-3.5-lightning:free",
     "google/gemma-4-31b-it:free",
 ]
 

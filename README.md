@@ -41,18 +41,27 @@ uvx yhwach chat
 
 ---
 
-## Benchmark Results (15 Backend & Systems Bug Fixtures)
+## Benchmark Results (50 Backend & Algorithms Bug Fixtures)
 
-Measured live via `uv run python -m evals.harness --local --out evals/results.json` (original `tests/` are restored before final grading so the agent cannot cheat by modifying tests):
+Measured live via `uv run python -m evals.harness --workers 4 --local --out evals/results.json` (original `tests/` are restored before final grading so the agent cannot cheat by modifying tests):
+
+### 50-Bug Benchmark (`auto` routing: `:free` explore -> `deepseek/deepseek-chat` patch)
 
 | Metric | Observed Result |
 | :--- | :--- |
-| **Bugs Resolved** | **15 / 15 (100.0%)** |
-| **Average Turns per Fix** | **4.53 turns** |
-| **Average Cost per Fix** | **$0.00443** |
-| **Total Benchmark Spend (15 bugs)** | **$0.06638** |
+| **Bugs Resolved** | **45 / 50 (90.0%)** |
+| **Average Turns per Fix** | **4.48 turns** |
+| **Average Cost per Fix** | **$0.00382** |
+| **Total Spend (50 bugs)** | **$0.19098** |
 
-Per-fixture telemetry is saved in [`evals/results.json`](evals/results.json).
+### Cost vs. Accuracy Comparison (15 Core Bug Fixtures)
+
+| Routing Mode | Bugs Resolved | Avg Turns | Avg Cost / Fix | Total Cost |
+| :--- | :--- | :--- | :--- | :--- |
+| `--free-only` (`nemotron:free`) | **12 / 15 (80.0%)** | 8.87 turns | **$0.00000** | **$0.00000** |
+| `auto` (`nemotron:free` -> `deepseek`) | **15 / 15 (100.0%)** | 4.53 turns | $0.00443 | $0.06638 |
+
+Full per-fixture telemetry is saved in [`evals/results.json`](evals/results.json) (50-bug `auto` run) and [`evals/results_free_15.json`](evals/results_free_15.json) (15-bug `--free-only` run).
 
 ---
 
@@ -96,7 +105,7 @@ Per-fixture telemetry is saved in [`evals/results.json`](evals/results.json).
 5. **FastMCP Integration (`yhwach mcp`)**:
    - Exposes all 5 sandboxed tools (`search_code`, `read_file`, `apply_patch`, `write_file`, `run_command`) over stdio for Cursor and Claude Desktop.
 6. **Anti-Cheat Eval Harness (`evals/`)**:
-   - Benchmarks pass rate, turns, and cost across 15 backend bug fixtures while restoring untouched `tests/` before grading.
+   - Benchmarks pass rate, turns, and cost across 50 backend & algorithmic bug fixtures while restoring untouched `tests/` before grading.
 
 ---
 
@@ -110,8 +119,8 @@ uv sync
 # Run unit & integration test suite (73 tests)
 uv run pytest -v
 
-# Run live 15-bug benchmark (requires OPENROUTER_API_KEY)
-uv run python -m evals.harness --local --out evals/results.json
+# Run live 50-bug benchmark (requires OPENROUTER_API_KEY)
+uv run python -m evals.harness --workers 4 --local --out evals/results.json
 ```
 
 ---
@@ -123,7 +132,7 @@ Yhwach/
 ├── .github/workflows/ci.yml       # Automated pytest CI via uv
 ├── docker/Dockerfile.sandbox      # Minimal non-root Python 3.12 + pytest sandbox
 ├── evals/
-│   ├── fixtures/                  # 15 realistic backend/systems bug fixtures
+│   ├── fixtures/                  # 50 realistic backend & systems bug fixtures
 │   ├── harness.py                 # Isolated evaluator with anti-cheat test restore
 │   └── metrics.py                 # Pass rate, turns, and cost aggregation
 ├── src/yhwach/
